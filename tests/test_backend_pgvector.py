@@ -59,6 +59,9 @@ def test_pgvector_add_search_delete_roundtrip():
     assert hits[0].id == "m:1"
     assert 0.0 <= hits[0].score <= 1.0
     assert store.count_documents() == 2
+    matches = store.keyword_search("HELLO", limit=3, filters={"model": "test_app.Product"})
+    assert [hit.id for hit in matches] == ["m:1"]
+    assert store.keyword_search("hello", limit=3, filters={"model": "other"}) == []
     assert store.count_documents({"model": "test_app.Product"}) == 2
     assert store.count_documents({"model": "test_app.Other"}) == 0
     store.delete(["m:1"])

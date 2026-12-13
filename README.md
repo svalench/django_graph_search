@@ -7,15 +7,15 @@
 [![Vector Search](https://img.shields.io/badge/Vector%20Search-ChromaDB%20%7C%20FAISS%20%7C%20Qdrant-blueviolet)](#supported-backends)
 [![Docs](https://img.shields.io/badge/site-svalench.github.io%2Fdjango__graph__search-blue)](https://svalench.github.io/django_graph_search/)
 
-> **Semantic vector search for Django** — searches across FK, M2M, and reverse relations by traversing your model graph. Pluggable backends: ChromaDB, FAISS, Qdrant, pgvector.
+> **Semantic and hybrid search for Django** — searches across FK, M2M, and reverse relations by traversing your model graph. Pluggable backends: ChromaDB, FAISS, Qdrant, pgvector.
 
 ```bash
-python -m pip install "django-graph-search[chromadb]"
+python -m pip install "django-graph-search[local,chromadb]"
 ```
 
 ## Why Django Graph Search?
 
-Most Django search solutions (Haystack, Elasticsearch, full-text) treat each model in isolation. **Django Graph Search** builds rich search context by traversing the ORM relation graph before indexing:
+**Django Graph Search** builds search documents from related Django models and refreshes them when direct relations change.
 
 - A `Product` becomes searchable by its `category__name`, `tags__name`, `brand__description`, etc. — automatically
 - Uses **sentence-transformers embeddings** for multilingual semantic similarity
@@ -27,6 +27,12 @@ Want to check relation traversal without downloading an embedding model? The
 [lightweight contributor test setup](#contributing) includes a test that creates
 a product with a category and tags, then verifies that their text is included in
 the document to be indexed.
+
+**New in [0.3.8](https://github.com/svalench/django_graph_search/blob/main/RELEASE_NOTES_0.3.8.md)**
+— [hybrid search](#hybrid-search-and-explanations), [QuerySet support](#searching-a-queryset),
+[tenant and object permissions](#tenant-and-object-permissions) and field explanations.
+**Upgrade:** install the `local` extra for local embeddings. Rebuild existing indexes
+with `python manage.py build_search_index`. Budget for a full embedding pass.
 
 ## Installation
 
@@ -44,16 +50,16 @@ the brackets as filename patterns.
 
 ```bash
 # ChromaDB backend (recommended for local/dev)
-python -m pip install "django-graph-search[chromadb]"
+python -m pip install "django-graph-search[local,chromadb]"
 
 # FAISS backend (fast CPU similarity, no server needed)
-python -m pip install "django-graph-search[faiss]"
+python -m pip install "django-graph-search[local,faiss]"
 
 # Qdrant backend (production, scalable)
-python -m pip install "django-graph-search[qdrant]"
+python -m pip install "django-graph-search[local,qdrant]"
 
 # pgvector (PostgreSQL extension)
-python -m pip install "django-graph-search[pgvector]"
+python -m pip install "django-graph-search[local,pgvector]"
 
 # ChromaDB with OpenAI / Cohere embeddings (configure the provider separately)
 python -m pip install "django-graph-search[chromadb,openai]"
@@ -63,16 +69,16 @@ python -m pip install "django-graph-search[chromadb,cohere]"
 python -m pip install "django-graph-search[all]"
 ```
 
-**Download and service requirements:** `sentence-transformers` is a base
-dependency, so all normal installs (including cloud extras) install its
-dependencies, including PyTorch. The default embedding backend downloads its
-model on first use and needs network access then; download time and disk usage
-depend on the model and platform. OpenAI/Cohere configurations avoid loading a
-local embedding model, but still install the base dependencies and require
-provider credentials, network access, and may incur usage charges. Extras add
-dependencies; they do not select `VECTOR_STORE` or `EMBEDDINGS` in your settings.
+The base install requires only Django. The `local` extra installs
+`sentence-transformers` and its dependencies, including PyTorch. The model
+downloads on first use. Cloud providers require credentials and network access
+and may charge per request. Extras install dependencies. Choose your
+`VECTOR_STORE` and `EMBEDDINGS` in settings.
 
-## What's new in 0.3.7
+<details>
+<summary>Previous release highlights</summary>
+
+## Previous release 0.3.7
 
 Security and reliability maintenance: consistent password-field protection,
 per-user authenticated conversation history, CSRF middleware protection,
@@ -147,9 +153,11 @@ Highlights vs **0.3.3** (full detail in [CHANGELOG.md](https://github.com/svalen
 
 </details>
 
+</details>
+
 ## Quick Start
 
-This walkthrough uses ChromaDB and local embeddings. Install the `[chromadb]`
+This walkthrough uses ChromaDB and local embeddings. Install the `[local,chromadb]`
 extra above first. It assumes an existing Django project with a migrated
 `shop.Product` model and some saved products, including `name`, `description`,
 `category` (FK), and `tags` (M2M). Replace the model label and field paths with
@@ -298,6 +306,114 @@ index(product_instance)
 similar = get_similar(product_instance, limit=5)
 ```
 
+## Hybrid search and explanations
+
+```python
+from django_graph_search import search
+
+hits = search(
+    "Pixel PX42", models=["shop.Product"], limit=5,
+    mode="hybrid", semantic_weight=0.7, keyword_weight=0.3, explain=True,
+)
+if hits:
+    print(hits[0]["explanation"])
+```
+
+The regular search endpoint also accepts
+`?q=Pixel&mode=hybrid&semantic_weight=0.7&keyword_weight=0.3&explain=true`.
+Both weights must be in [0, 1] with a positive sum. Setting one to zero disables
+that retrieval channel. Semantic search remains the default.
+
+Hybrid scores use weighted reciprocal rank fusion with a rank constant of 60.
+For each retrieved list, the contribution is `weight * 61 / (60 + rank)`,
+starting at rank 1. Missing hits contribute zero. The sum is divided by the
+sum of the weights. This score measures rank agreement, not probability.
+
+PostgreSQL uses a GIN index, `plainto_tsquery('simple', ...)` and
+`ts_rank_cd` over the indexed document, including related text. Query terms
+must all match. Other built-in stores scan metadata and rank by token coverage,
+phrase match and frequency. Prefer pgvector for large hybrid collections.
+A custom backend needs `keyword_search(query, limit, filters)` or
+`iter_metadata()` yielding `(document_id, metadata)` pairs.
+
+`explanation.ranks` reports the component ranks. `explanation.field_cosine`
+compares the query vector with fresh embeddings of configured fields on the
+returned objects. These values range from -1 to 1 and do not sum to the score.
+Zero-weight fields and password fields are excluded. This costs an extra
+embedding batch, including when a hosted provider is used. Limit access and
+request size accordingly.
+
+## Searching a QuerySet
+
+```python
+from django.db import models
+from django_graph_search import SemanticManager
+
+class Product(models.Model):
+    # Existing fields and relations go here.
+    objects = SemanticManager()
+
+products = (
+    Product.objects.filter(is_active=True, price__lte=1000)
+    .semantic_search("travel phone", mode="hybrid", limit=20)
+    .select_related("category")[:5]
+)
+```
+
+For a custom queryset, subclass `SemanticQuerySet` and use `.as_manager()`.
+Search ranks candidates immediately and returns an ordered Django queryset.
+Apply eligibility filters before calling it and slice afterwards. The default
+limit is `DEFAULT_RESULTS_LIMIT`. Selective filters expand the candidate pool
+up to 10,000 hits per channel and may return fewer results. A later
+`order_by()` replaces relevance ordering.
+
+## Tenant and object permissions
+
+Configure each restricted model explicitly in `GRAPH_SEARCH["MODELS"]`.
+
+```python
+{
+    "model": "shop.Product",
+    "fields": ["name", "sku", "category__name", "tags__name"],
+    "follow_relations": False,
+    "tenant_field": "company_id",
+    "queryset_filter": "shop.access.visible_products",
+}
+```
+
+```python
+# shop/access.py
+def visible_products(rows, *, user, tenant):
+    return rows.filter(company__members=user, is_published=True)
+
+# Application code
+hits = search("Pixel", user=request.user, tenant=request.tenant)
+```
+
+The tenant may be a model instance or its primary key. The server must establish
+tenant membership. Use trusted middleware to set `request.tenant` for HTTP and
+admin requests. Query parameters and JSON cannot select an identity. A missing
+tenant denies access to models with `tenant_field`. A `queryset_filter` requires
+an authenticated user and must return a queryset of the same model. The same
+arguments are available on `get_similar`, `semantic_search` and `Searcher(...)`.
+
+These options filter **root objects** against the live database. Restrict
+related paths to data every authorized reader of the root may see. Automatic
+traversal defaults to off for restricted models. Models without a policy remain
+public to callers with endpoint access. Configure API authentication separately.
+Restricted, queryset, hybrid and explained searches use deterministic retrieval
+and bypass optional LangGraph reranking so raw candidates stay out of LLM calls.
+After changing visibility or ownership, update the index to keep ranks current.
+
+## Keeping related documents current
+
+With `AUTO_INDEX=True`, saving a directly related category or tag refreshes
+affected documents after commit. Adding, removing and clearing M2M links works
+from either side. Use `build_search_index` after bulk updates, direct writes to
+through tables or changes beyond the first relation hop. Clearing an index
+rotates its delta cache namespace. Old entries expire under the configured TTL.
+
+
 ## REST API
 
 | Endpoint | Method | Description |
@@ -308,7 +424,7 @@ similar = get_similar(product_instance, limit=5)
 | `/api/search/conversation/?conversation_id=...` | `DELETE` | Clear a conversation history |
 | `/api/search/stream/` | `GET`, `POST` | Streaming search events (optional) |
 
-Each result object includes **`model`**, **`pk`**, **`score`** (0.0–1.0 similarity), and **`text`**
+Each result object includes **`model`**, **`pk`**, **`score`** (0.0–1.0), and **`text`**
 (the indexed document string). When `min_score` is used, the response also contains
 **`min_score_applied`**.
 
@@ -479,7 +595,7 @@ local ChromaDB usage. Chroma server deployments need a separate security review.
 >
 > **Re-indexing semantics:** all backends use upsert semantics — re-saving an object overwrites its previous document (no duplicates, no `DuplicateIDError`).
 
-Install: `python -m pip install "django-graph-search[pgvector]"`. Table is created automatically on first use (see backend docstring for `VECTOR_STORE.OPTIONS`).
+Install: `python -m pip install "django-graph-search[local,pgvector]"`. Table is created automatically on first use (see backend docstring for `VECTOR_STORE.OPTIONS`).
 
 ## Delta Indexing & Cache
 

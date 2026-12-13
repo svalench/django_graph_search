@@ -20,10 +20,14 @@ class DistributionTests(unittest.TestCase):
             package_metadata.get_all("Project-URL", []),
         )
         expected_extras = {
-            "chromadb", "faiss", "qdrant", "pgvector", "openai", "cohere",
+            "local", "chromadb", "faiss", "qdrant", "pgvector", "openai", "cohere",
             "langgraph", "test", "all",
         }
         self.assertTrue(expected_extras <= set(package_metadata.get_all("Provides-Extra", [])))
+        dependencies = package_metadata.get_all("Requires-Dist", [])
+        local = [dep for dep in dependencies if dep.startswith("sentence-transformers")]
+        self.assertTrue(local)
+        self.assertTrue(all("extra ==" in dep for dep in local))
         self.assertIn(
             'numpy>=1.26; extra == "test"',
             package_metadata.get_all("Requires-Dist", []),

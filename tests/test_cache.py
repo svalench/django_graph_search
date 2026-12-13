@@ -63,3 +63,25 @@ def test_django_cache_delta_purge_is_noop(settings):
     cache = DjangoCacheDeltaCache(alias="default", key_prefix="dgs")
     assert cache.purge_expired() == 0
     assert cache.purge_expired(dry_run=True) == 0
+
+
+@pytest.mark.parametrize("backend", ["file", "redis", "db"])
+def test_scoped_generation_rotation(backend, tmp_path, settings):
+    from dataclasses import replace
+    from django.core.cache import cache
+    from django_graph_search.cache import build_delta_cache
+    from django_graph_search.settings import CacheConfig
+    from .utils import make_basic_config
+
+    settings.CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+    cfg = replace(make_basic_config(delta_indexing=True), cache=CacheConfig(
+        backend=backend, options={"path": str(tmp_path)}, key_prefix="dgs-tests", ttl=3600
+    ))
+    other = replace(cfg, cache=replace(cfg.cache, key_prefix="other"))
+    cache.set("untouched", "safe")
+    for config in (cfg, other):
+        build_delta_cache(config).set("same-doc", "hash", ttl=3600)
+    build_delta_cache(cfg, invalidate=True)
+    assert build_delta_cache(cfg).get("same-doc") is None
+    assert build_delta_cache(other).get("same-doc") == "hash"
+    assert cache.get("untouched") == "safe"

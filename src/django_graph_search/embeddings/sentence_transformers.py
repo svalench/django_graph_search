@@ -18,7 +18,9 @@ class SentenceTransformerBackend(BaseEmbeddingBackend):
         try:
             from sentence_transformers import SentenceTransformer
         except Exception as exc:  # pragma: no cover - dependency error
-            raise BackendError("sentence-transformers is not installed.") from exc
+            raise BackendError(
+                "Local embeddings require the local extra: pip install 'django-graph-search[local]'"
+            ) from exc
         self._model = SentenceTransformer(self.model_name, **self.options)
         return self._model
 

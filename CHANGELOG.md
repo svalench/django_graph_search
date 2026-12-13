@@ -7,6 +7,16 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.8] — 2026-12-13
+
+- Add hybrid retrieval, field explanations, a chainable Django queryset and
+  optional tenant and row visibility controls.
+- Refresh direct relation dependencies on saves and M2M changes. Avoid duplicate
+  fields and unnecessary queries at the traversal boundary.
+- Rotate the delta namespace when clearing the index.
+- Move Sentence Transformers to the `local` extra. Install it explicitly for
+  local deployments, then rebuild the index. See [release notes](RELEASE_NOTES_0.3.8.md).
+
 ## [0.3.7] — 2026-10-18
 
 Security and reliability maintenance release. Upgrade and rebuild existing indexes.

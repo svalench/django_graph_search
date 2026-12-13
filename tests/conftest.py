@@ -1,3 +1,5 @@
+import os
+
 import django
 import pytest
 from django.conf import settings
@@ -7,6 +9,16 @@ def pytest_configure():
     if settings.configured:
         settings.DEBUG = True
         return
+    database = {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}
+    if os.getenv("DGS_TEST_POSTGRES") == "1":
+        database = {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": "postgres",
+            "HOST": os.environ["PGHOST"],
+            "PORT": os.environ["PGPORT"],
+            "USER": os.environ["PGUSER"],
+            "PASSWORD": os.getenv("PGPASSWORD", ""),
+        }
     settings.configure(
         INSTALLED_APPS=[
             "django.contrib.contenttypes",
@@ -17,7 +29,7 @@ def pytest_configure():
             "django_graph_search",
             "tests.test_app",
         ],
-        DATABASES={"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}},
+        DATABASES={"default": database},
         MIDDLEWARE=[
             "django.contrib.sessions.middleware.SessionMiddleware",
             "django.contrib.auth.middleware.AuthenticationMiddleware",

@@ -18,6 +18,10 @@ DEFAULT_MAX_TEXT_LENGTH = 8000
 SENSITIVE_FIELD_NAMES = frozenset({"password"})
 
 
+# Identifiers, not text values: equal values on distinct fields remain meaningful.
+FieldKey = Tuple[str, Any, str]
+
+
 class GraphResolver:
     def __init__(
         self,
@@ -54,6 +58,7 @@ class GraphResolver:
     def build_searchable_text(self, instance: models.Model, config: "ModelConfig") -> str:
         max_related, max_text_length = self._limits()
         parts: List[str] = []
+        explicit: Set[FieldKey] = set()
         if config.fields == ["__all__"]:
             field_dict = self._collect_fields(instance)
             for name, value in field_dict.items():
@@ -63,13 +68,13 @@ class GraphResolver:
                     parts.extend(self._apply_weight(text, config.weight_fields.get(name)))
         else:
             for field_path in config.fields:
-                value = self._resolve_path(instance, field_path)
+                value = self._resolve_path(instance, field_path, explicit)
                 for text in self._normalize_to_texts(value):
                     parts.extend(self._apply_weight(text, config.weight_fields.get(field_path)))
 
         if config.follow_relations and config.relation_depth > 0:
             related_texts = self._collect_related_text(
-                instance, config.relation_depth, max_related_items=max_related
+                instance, config.relation_depth, max_related_items=max_related, explicit=explicit
             )
             parts.extend(related_texts)
 
@@ -138,6 +143,7 @@ class GraphResolver:
         instance: models.Model,
         depth: int,
         max_related_items: Optional[int] = None,
+        explicit: Optional[Set[FieldKey]] = None,
     ) -> List[str]:
         if max_related_items is None:
             max_related_items, _ = self._limits()
@@ -147,7 +153,8 @@ class GraphResolver:
         # повторно их не добавляем (иначе в индекс утекают неперечисленные
         # поля — например password hash, — и не работает weight=0).
         self._collect_related_text_inner(
-            instance, depth, visited, texts, max_related_items, include_own_fields=False
+            instance, depth, visited, texts, max_related_items,
+            explicit=explicit, include_own_fields=False
         )
         return texts
 
@@ -159,6 +166,7 @@ class GraphResolver:
         texts: List[str],
         max_related_items: int,
         *,
+        explicit: Optional[Set[FieldKey]],
         include_own_fields: bool = True,
     ) -> None:
         if depth <= 0:
@@ -171,7 +179,11 @@ class GraphResolver:
         visited.add(key)
 
         if include_own_fields:
-            texts.extend(self._own_field_texts(instance))
+            texts.extend(self._own_field_texts(instance, explicit))
+
+        # Children at depth zero contribute nothing. Never fetch their managers.
+        if depth == 1:
+            return
 
         for field in instance._meta.get_fields():
             if not field.is_relation:
@@ -190,19 +202,23 @@ class GraphResolver:
                 # reverse-связей не должна взрывать индекс и БД.
                 for item in related_value.all()[:max_related_items]:
                     self._collect_related_text_inner(
-                        item, depth - 1, visited, texts, max_related_items
+                        item, depth - 1, visited, texts, max_related_items, explicit=explicit
                     )
             else:
                 self._collect_related_text_inner(
-                    related_value, depth - 1, visited, texts, max_related_items
+                    related_value, depth - 1, visited, texts, max_related_items, explicit=explicit
                 )
 
     @staticmethod
-    def _own_field_texts(instance: models.Model) -> List[str]:
+    def _own_field_texts(
+        instance: models.Model, explicit: Optional[Set[FieldKey]] = None
+    ) -> List[str]:
         """Текст всех concrete-полей связанного объекта (кроме чувствительных)."""
         texts: List[str] = []
         for field in instance._meta.concrete_fields:
             if field.name in SENSITIVE_FIELD_NAMES:
+                continue
+            if explicit and (instance._meta.label, instance.pk, field.name) in explicit:
                 continue
             value = getattr(instance, field.name, None)
             if value is None:
@@ -210,7 +226,9 @@ class GraphResolver:
             texts.append(str(value))
         return texts
 
-    def _resolve_path(self, instance: models.Model, path: str) -> Any:
+    def _resolve_path(
+        self, instance: models.Model, path: str, explicit: Optional[Set[FieldKey]] = None
+    ) -> Any:
         current: Any = instance
         parts = path.split("__")
         if any(part in SENSITIVE_FIELD_NAMES for part in parts):
@@ -222,7 +240,10 @@ class GraphResolver:
                 current = current.all()
             if isinstance(current, models.QuerySet):
                 remaining = "__".join(parts[index:])
-                return [self._resolve_path(item, remaining) for item in current]
+                return [self._resolve_path(item, remaining, explicit) for item in current]
+            if (explicit is not None and index == len(parts) - 1
+                    and isinstance(current, models.Model)):
+                explicit.add((current._meta.label, current.pk, part))
             current = getattr(current, part, None)
         return current
 

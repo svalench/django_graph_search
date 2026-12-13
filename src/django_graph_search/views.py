@@ -15,6 +15,7 @@ from django.core.exceptions import ValidationError
 from django.http import HttpRequest, JsonResponse, StreamingHttpResponse
 from django.views import View
 
+from .access import Visibility, has_policies, request_context
 from .events import EventHub
 from .searcher import Searcher
 from .settings import GraphSearchConfig, get_settings
@@ -250,7 +251,26 @@ def _request_conversation_memory(request: HttpRequest, cfg: GraphSearchConfig) -
 
     user = getattr(request, "user", None)
     scope = f"user:{user.pk}" if user is not None and user.is_authenticated else "anonymous"
+    if any(model.tenant_field for model in cfg.models):
+        tenant = getattr(request, "tenant", None)
+        scope += f":tenant:{getattr(tenant, 'pk', tenant)}"
     return ScopedMemoryBackend(get_conversation_memory_backend(cfg), scope)
+
+
+def _search_options(request):
+    mode = request.GET.get("mode", "semantic")
+    explain = request.GET.get("explain", "false").lower()
+    if mode not in {"hybrid", "semantic"} or explain not in {"1", "0", "true", "false"}:
+        return {}, JsonResponse({"error": "Invalid mode or explain."}, status=400)
+    options = {"mode": mode, "explain": explain in {"true", "1"}}
+    for key, default in (("semantic_weight", 0.7), ("keyword_weight", 0.3)):
+        value, error = _parse_float_param(request.GET.get(key), key, default, 0.0, 1.0)
+        if error is not None:
+            return {}, error
+        options[key] = value
+    if mode == "hybrid" and not (options["semantic_weight"] or options["keyword_weight"]):
+        return {}, JsonResponse({"error": "Weights cannot both be zero."}, status=400)
+    return options, None
 
 
 class SearchAPIView(SearchPermissionMixin, View):
@@ -282,8 +302,11 @@ class SearchAPIView(SearchPermissionMixin, View):
         if err is not None:
             return err
 
-        searcher = Searcher()
-        results = searcher.search(query, models=model_list, limit=limit_value)
+        options, err = _search_options(request)
+        if err is not None:
+            return err
+        searcher = Searcher(**request_context(request))
+        results = searcher.search(query, models=model_list, limit=limit_value, **options)
         if min_score is not None:
             results = [r for r in results if float(r.get("score") or 0) >= min_score]
         payload: Dict[str, Any] = {
@@ -389,7 +412,7 @@ class ConversationalSearchAPIView(SearchPermissionMixin, View):
             return err
 
         memory = _request_conversation_memory(request, cfg)
-        searcher = Searcher()
+        searcher = Searcher(**request_context(request))
         graph = self._build_graph(cfg, searcher=searcher, memory=memory)
         state = {
             "conversation_id": conversation_id,
@@ -525,7 +548,9 @@ class StreamingSearchAPIView(SearchPermissionMixin, View):
         # Bridge hub -> queue so the request thread can drain it.
         hub.subscribe(events_queue.put)
 
-        searcher = Searcher(event_hub=hub) if cfg.langgraph.enabled else Searcher()
+        searcher = Searcher(
+            event_hub=hub if cfg.langgraph.enabled else None, **request_context(request)
+        )
 
         result_holder: Dict[str, Any] = {}
 
@@ -623,7 +648,7 @@ class SimilarAPIView(SearchPermissionMixin, View):
         denied = self._check_access(request)
         if denied is not None:
             return denied
-        instance, err = self._resolve_instance(model, pk)
+        instance, err = self._resolve_instance(model, pk, request)
         if err is not None:
             return err
         limit_value, err = _parse_int_param(
@@ -635,7 +660,7 @@ class SimilarAPIView(SearchPermissionMixin, View):
         )
         if err is not None:
             return err
-        searcher = Searcher()
+        searcher = Searcher(**request_context(request))
         results = searcher.find_similar(instance, limit=limit_value)
         return JsonResponse(
             {
@@ -648,7 +673,9 @@ class SimilarAPIView(SearchPermissionMixin, View):
         )
 
     @staticmethod
-    def _resolve_instance(model: str, pk: str) -> Tuple[Any, Optional[JsonResponse]]:
+    def _resolve_instance(
+        model: str, pk: str, request: HttpRequest
+    ) -> Tuple[Any, Optional[JsonResponse]]:
         """Найти объект по 'app.Model' и pk; ошибки клиента — 400/404, а не 500."""
         if "." not in model:
             return None, JsonResponse(
@@ -662,7 +689,12 @@ class SimilarAPIView(SearchPermissionMixin, View):
             return None, JsonResponse({"error": "Model not found."}, status=404)
         # Невалидный pk для типа поля (например 'abc' для AutoField).
         try:
-            instance = model_cls._default_manager.filter(pk=pk).first()
+            rows = model_cls._default_manager.filter(pk=pk)
+            cfg = get_settings()
+            if has_policies(cfg):
+                policy = next((c for c in cfg.models if c.model == model_cls._meta.label), None)
+                rows = Visibility(**request_context(request)).restrict(rows, policy)
+            instance = rows.first()
         except (ValueError, TypeError, ValidationError):
             return None, JsonResponse({"error": "Invalid 'pk' value."}, status=400)
         if instance is None:

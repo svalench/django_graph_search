@@ -132,8 +132,8 @@ class SmartIndexerTests(TestCase):
         self.assertIn("Description:", doc.text)
         # Category resolved through the relation.
         self.assertIn("Phones", doc.text)
-        # Legacy text is appended as a safety net.
-        self.assertIn("Pixel 8", doc.text)
+        self.assertEqual(doc.text.count("Phones"), 1)
+        self.assertEqual(doc.text.count("Pixel 8"), 1)
 
     def test_smart_indexer_respects_explicit_template(self):
         templates = {

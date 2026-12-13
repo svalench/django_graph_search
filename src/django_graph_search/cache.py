@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import time
+import uuid
 from abc import ABC, abstractmethod
 from hashlib import sha256
 from typing import Optional
@@ -39,7 +40,8 @@ class BaseDeltaCache(ABC):
 
 
 class FileDeltaCache(BaseDeltaCache):
-    def __init__(self, directory: str) -> None:
+    def __init__(self, directory: str, namespace: str = "") -> None:
+        self.namespace = namespace
         self.directory = directory
         os.makedirs(self.directory, exist_ok=True)
         # Каталог растёт бесконечно без purge — чистим просроченное при старте.
@@ -117,7 +119,7 @@ class FileDeltaCache(BaseDeltaCache):
         return deleted
 
     def _key_to_path(self, key: str) -> str:
-        digest = sha256(key.encode("utf-8")).hexdigest()
+        digest = sha256((self.namespace + key).encode("utf-8")).hexdigest()
         return os.path.join(self.directory, f"{digest}.json")
 
 
@@ -139,16 +141,34 @@ class DjangoCacheDeltaCache(BaseDeltaCache):
         return f"{self.key_prefix}:{key}"
 
 
-def build_delta_cache(config: GraphSearchConfig) -> BaseDeltaCache:
+def build_delta_cache(config: GraphSearchConfig, *, invalidate: bool = False) -> BaseDeltaCache:
+    """Rotate only this store's generation on clear. Old entries age out by TTL."""
+    identity = json.dumps(
+        [config.vector_store.backend, config.vector_store.options, config.cache.key_prefix],
+        sort_keys=True, default=str,
+    )
+    scope = sha256(identity.encode()).hexdigest()
+    marker = f"generation:{scope}"
     cache_cfg: CacheConfig = config.cache
     backend = cache_cfg.backend.lower()
     if backend == "file":
         directory = cache_cfg.options.get("path") or cache_cfg.options.get("directory")
         if not directory:
             directory = ".graph_search_cache"
-        return FileDeltaCache(directory)
+        cache = FileDeltaCache(directory)
+        if invalidate:
+            cache.set(marker, uuid.uuid4().hex, ttl=0)
+        epoch = cache.get(marker) or "initial"
+        cache.namespace = f"{scope}:{epoch}:"
+        return cache
     if backend in {"redis", "db"}:
         alias = cache_cfg.options.get("alias", "default")
-        return DjangoCacheDeltaCache(alias=alias, key_prefix=cache_cfg.key_prefix)
+        shared = caches[alias]
+        key = f"{cache_cfg.key_prefix}:{marker}"
+        if invalidate:
+            shared.set(key, uuid.uuid4().hex, timeout=None)
+        epoch = shared.get_or_set(key, lambda: uuid.uuid4().hex, timeout=None)
+        prefix = f"{cache_cfg.key_prefix}:{scope}:{epoch}"
+        return DjangoCacheDeltaCache(alias=alias, key_prefix=prefix)
     raise ValueError(f"Unsupported cache backend: {cache_cfg.backend}")
 
