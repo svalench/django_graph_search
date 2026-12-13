@@ -3,13 +3,18 @@ from __future__ import annotations
 from .apps import DjangoGraphSearchConfig
 from .indexer import Indexer, get_indexer
 from .searcher import Searcher
+from .query import SemanticManager, SemanticQuerySet
 from .settings import get_settings
 
 default_app_config = "django_graph_search.apps.DjangoGraphSearchConfig"
 
 
-def search(query: str, models=None, limit: int | None = None):
-    return Searcher().search(query, models=models, limit=limit)
+def search(query: str, models=None, limit: int | None = None, *, user=None, tenant=None,
+           mode="semantic", semantic_weight=0.7, keyword_weight=0.3, explain=False):
+    return Searcher(user=user, tenant=tenant).search(
+        query, models=models, limit=limit, mode=mode, semantic_weight=semantic_weight,
+        keyword_weight=keyword_weight, explain=explain,
+    )
 
 
 def index(instance) -> None:
@@ -20,8 +25,8 @@ def index(instance) -> None:
     get_indexer(config=config).index_instance(instance, model_cfg)
 
 
-def get_similar(instance, limit: int | None = None):
-    return Searcher().find_similar(instance, limit=limit)
+def get_similar(instance, limit: int | None = None, *, user=None, tenant=None):
+    return Searcher(user=user, tenant=tenant).find_similar(instance, limit=limit)
 
 
 __all__ = [
@@ -29,6 +34,8 @@ __all__ = [
     "Indexer",
     "get_indexer",
     "Searcher",
+    "SemanticManager",
+    "SemanticQuerySet",
     "search",
     "index",
     "get_similar",

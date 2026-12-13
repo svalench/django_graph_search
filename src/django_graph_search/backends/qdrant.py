@@ -152,3 +152,18 @@ class QdrantBackend(BaseVectorStore):
             count_filter=self._build_filter(filters),
         )
         return int(result.count)
+
+    def iter_metadata(self):
+        if not self.client.collection_exists(self.collection_name):
+            return
+        offset = None
+        while True:
+            points, offset = self.client.scroll(
+                collection_name=self.collection_name, limit=512, offset=offset,
+                with_payload=True, with_vectors=False,
+            )
+            for point in points:
+                meta = dict(point.payload or {})
+                yield meta.pop(_DOC_ID_PAYLOAD_KEY, str(point.id)), meta
+            if offset is None:
+                return

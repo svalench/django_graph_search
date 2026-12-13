@@ -227,3 +227,8 @@ class FaissBackend(BaseVectorStore):
             if metadata.get(key) != value:
                 return False
         return True
+
+    def iter_metadata(self):
+        with self._lock:
+            snapshot = list(zip(self._ids, self._metas))
+        yield from snapshot

@@ -107,6 +107,8 @@ class ModelConfig:
     weight_fields: Dict[str, float] = field(default_factory=dict)
     # save(update_fields=...): только эти поля — post_save не индексирует (+ глобальный список).
     skip_update_fields: Tuple[str, ...] = field(default_factory=tuple)
+    tenant_field: Optional[str] = None
+    queryset_filter: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -269,7 +271,9 @@ def _validate_models(models: Iterable[Dict[str, Any]], depth_default: int) -> Li
             fields = ["__all__"]
         elif not fields or not isinstance(fields, list):
             raise ConfigurationError("Model config requires 'fields' list or '__all__'.")
-        follow_relations = bool(item.get("follow_relations", True))
+        # Restricted models should only traverse explicitly listed paths by default.
+        restricted = bool(item.get("tenant_field") or item.get("queryset_filter"))
+        follow_relations = bool(item.get("follow_relations", not restricted))
         relation_depth = int(item.get("relation_depth", depth_default))
         # Веса парсятся всегда, даже для fields == ["__all__"] (известные имена полей).
         weight_fields = _normalize_weight_fields(item.get("weight_fields", {}))
@@ -279,6 +283,9 @@ def _validate_models(models: Iterable[Dict[str, Any]], depth_default: int) -> Li
             if not isinstance(skip_raw, (list, tuple)):
                 raise ConfigurationError("'skip_update_fields' must be a list of field names.")
             skip_update_fields = tuple(str(f) for f in skip_raw)
+        for name in ("tenant_field", "queryset_filter"):
+            if name in item and (not isinstance(item[name], str) or not item[name].strip()):
+                raise ConfigurationError(f"{name} must be a non-empty string.")
         normalized.append(
             ModelConfig(
                 model=model,
@@ -287,6 +294,8 @@ def _validate_models(models: Iterable[Dict[str, Any]], depth_default: int) -> Li
                 relation_depth=relation_depth,
                 weight_fields=weight_fields,
                 skip_update_fields=skip_update_fields,
+                tenant_field=item.get("tenant_field"),
+                queryset_filter=item.get("queryset_filter"),
             )
         )
     return normalized

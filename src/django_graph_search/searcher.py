@@ -9,7 +9,10 @@ from django.apps import apps
 from django.core.exceptions import ValidationError
 from django.urls import reverse
 
+from .access import Visibility, has_policies
 from .components import ComponentMixin
+from .ranking import ranked_search
+from .relations import prepare_queryset
 from .events import EventHub
 from .graph_resolver import GraphResolver, SENSITIVE_FIELD_NAMES
 from .langgraph_agent import sort_vector_hits
@@ -40,6 +43,9 @@ class Searcher(ComponentMixin):
         embedding_profile: Optional[str] = None,
         llm_backend: Optional[BaseLLMBackend] = None,
         event_hub: Optional[EventHub] = None,
+        user=None,
+        tenant=None,
+        queryset=None,
     ) -> None:
         self._init_components(
             config=config,
@@ -48,6 +54,8 @@ class Searcher(ComponentMixin):
             resolver=resolver,
             embedding_profile=embedding_profile,
         )
+        self.visibility = Visibility(user, tenant, queryset)
+        self.restricted = has_policies(self.config) or queryset is not None
         self._llm_backend = llm_backend
         self._event_hub = event_hub
         self._compiled_graph = None  # Lazy.
@@ -59,9 +67,20 @@ class Searcher(ComponentMixin):
         query: str,
         models: Optional[Iterable[str]] = None,
         limit: Optional[int] = None,
+        *,
+        mode: str = "semantic",
+        semantic_weight: float = 0.7,
+        keyword_weight: float = 0.3,
+        explain: bool = False,
     ) -> List[dict]:
-        limit = limit or self.config.default_results_limit
+        limit = self.config.default_results_limit if limit is None else limit
         model_list = list(models) if models else None
+        if self.restricted or mode != "semantic" or explain:
+            # Raw candidates must never reach an LLM or event stream before ACL checks.
+            return ranked_search(
+                self, query, model_list, limit, mode=mode, semantic_weight=semantic_weight,
+                keyword_weight=keyword_weight, explain=explain,
+            )
         if self.config.langgraph.enabled:
             try:
                 return self._search_via_graph(query, models=model_list, limit=limit)
@@ -78,6 +97,17 @@ class Searcher(ComponentMixin):
     ) -> List[dict]:
         limit = limit or self.config.default_results_limit
         model_cfg = self._find_model_config(instance._meta.label)
+        if self.restricted:
+            from .indexer import make_doc_id
+
+            rows = type(instance)._default_manager.filter(pk=instance.pk)
+            instance = self.visibility.restrict(rows, model_cfg).first()
+            if instance is None or model_cfg not in self.config.models:
+                return []
+            return ranked_search(
+                self, self.resolver.build_searchable_text(instance, model_cfg),
+                [model_cfg.model], limit, exclude=make_doc_id(model_cfg.model, instance.pk),
+            )
         text = self.resolver.build_searchable_text(instance, model_cfg)
         # Reuse the same graph if requested; otherwise stay on the linear path
         # because instance-level similarity has historically been simpler.
@@ -207,7 +237,7 @@ class Searcher(ComponentMixin):
         objects = self._load_objects(items)
         return [self._format_result(item, objects) for item in items]
 
-    def _load_objects(self, items: List[Any]) -> Dict[Tuple[str, str], Any]:
+    def _load_objects(self, items: List[Any], *, restrict=False) -> Dict[Tuple[str, str], Any]:
         """Загрузить объекты по (model, str(pk)) батчами: один запрос на каждую модель."""
         pks_by_model: Dict[str, List[Any]] = {}
         for item in items:
@@ -227,6 +257,9 @@ class Searcher(ComponentMixin):
                 continue
             try:
                 found = model_cls._default_manager.filter(pk__in=pks)
+                if restrict:
+                    cfg = self._find_model_config(model_label)
+                    found = prepare_queryset(self.visibility.restrict(found, cfg), cfg)
                 for obj in found:
                     loaded[(model_label, str(obj.pk))] = obj
             except (ValueError, TypeError, ValidationError) as exc:
@@ -256,6 +289,11 @@ class Searcher(ComponentMixin):
                 model_cfg = next(
                     (c for c in self.config.models if c.model == model_label), None
                 )
+                if model_cfg and (model_cfg.tenant_field or model_cfg.queryset_filter):
+                    # An indexed snapshot can predate an ownership transfer or redaction.
+                    current = self.resolver.build_searchable_text(obj, model_cfg)
+                    data["text"] = current
+                    data["text_preview"] = f"{current[:200]}…" if len(current) > 200 else current
                 data["data"] = self._model_to_dict(obj, model_cfg)
                 data["admin_url"] = self._admin_url(obj)
         return data

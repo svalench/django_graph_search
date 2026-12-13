@@ -48,7 +48,7 @@ jobs:
     - name: Install the package with local backends and test dependencies
       run: |
         python -m pip install --upgrade pip
-        # Preserve a normal dependency-resolution gate, including base ML dependencies.
+        # Exercise the vector stores without the optional local model stack.
         # qdrant-client runs in ":memory:" mode — integration tests need no server.
         python -m pip install "django~=5.2.0" ".[test,chromadb,faiss,qdrant]"
         python -m pip check
@@ -56,6 +56,32 @@ jobs:
       run: python -c "import chromadb; import faiss; import qdrant_client"
     - name: Run tests with local backends
       run: python -m pytest tests/ -q -ra
+
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: dgs_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      DGS_TEST_POSTGRES: "1"
+      PGHOST: 127.0.0.1
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: dgs_ci
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - run: python -m pip install "django~=5.2.0" ".[test,pgvector]" "psycopg[binary]"
+    - run: python -m pytest -q tests/test_backend_pgvector.py tests/test_ranked_search.py tests/test_graph_freshness.py
 
   build-check:
     runs-on: ubuntu-latest

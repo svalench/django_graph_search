@@ -4,6 +4,7 @@ from django.contrib import admin
 from django.template.response import TemplateResponse
 from django.urls import path
 
+from .access import request_context
 from .index_coverage import get_index_coverage
 from .models import GraphSearch, GraphSearchIndexStatus
 from .searcher import Searcher
@@ -33,7 +34,7 @@ def graph_search_view(request, admin_site=None):
 
     results = []
     if query and min_score_error is None:
-        searcher = Searcher(config=config)
+        searcher = Searcher(config=config, **request_context(request))
         results = searcher.search(query, models=model_list, limit=config.default_results_limit)
         if min_score is not None:
             results = [r for r in results if float(r.get("score") or 0) >= min_score]

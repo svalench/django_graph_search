@@ -231,3 +231,13 @@ class ChromaDBBackend(BaseVectorStore):
             ids = data.get("ids") or []
             return len(ids)
         return int(self.collection.count())
+
+    def iter_metadata(self):
+        offset = 0
+        while True:
+            batch = self.collection.get(limit=512, offset=offset, include=["metadatas"])
+            ids = batch.get("ids") or []
+            if not ids:
+                return
+            yield from zip(ids, batch["metadatas"])
+            offset += len(ids)

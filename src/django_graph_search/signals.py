@@ -1,17 +1,21 @@
 from __future__ import annotations
 
+from functools import partial
 import logging
 import queue
 import threading
 from typing import Callable, Optional, Set, Tuple
 
+from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models.signals import post_delete, post_save, pre_save
+from django.db.models import Q
+from django.db.models.signals import m2m_changed, post_delete, post_save, pre_save
 from django.dispatch import receiver
 from django.utils.module_loading import import_string
 
 from .indexer import get_indexer
+from .relations import indexed_relations
 from .settings import GraphSearchConfig, get_settings
 
 log = logging.getLogger(__name__)
@@ -299,21 +303,78 @@ def capture_pre_save_snapshot(sender, instance, **kwargs):
     }
 
 
+def _roots(config):
+    for cfg in config.models:
+        try:
+            model = apps.get_model(cfg.model)
+        except (ValueError, LookupError):
+            continue
+        yield model, cfg
+
+
+def _refresh_roots(queryset, cfg):
+    """Read fresh relations after commit, honoring async settings and deleted rows."""
+    if _should_index_in_background(get_settings()):
+        for obj in queryset.only(queryset.model._meta.pk.name).iterator(chunk_size=500):
+            _dispatch_index(obj)
+    else:
+        get_indexer().index_queryset(queryset, cfg)
+
+
+def _refresh_dependents(instance, using, config):
+    for root, cfg in _roots(config):
+        condition = Q()
+        for field, _ in indexed_relations(root, cfg):
+            if field.related_model is type(instance):
+                condition |= Q(**{f"{field.name}__pk": instance.pk})
+        if condition:
+            rows = root._default_manager.using(using).filter(condition).distinct()
+            transaction.on_commit(partial(_refresh_roots, rows, cfg), using=using)
+
+
+@receiver(m2m_changed)
+def on_links_changed(sender, instance, *, action, reverse, pk_set, using, **kwargs):
+    # Django wraps the mutation in atomic(). Capture reverse clear IDs before
+    # deletion, but never schedule a write outside the originating transaction.
+    config = get_settings()
+    if not config.auto_index or action not in {"post_add", "post_remove", "pre_clear"}:
+        return
+    if pk_set is not None and not pk_set:
+        return
+    for root, cfg in _roots(config):
+        for field, _ in indexed_relations(root, cfg):
+            if not field.many_to_many:
+                continue
+            relation = field if field.auto_created else field.remote_field
+            if relation.through is not sender:
+                continue
+            rows = root._default_manager.using(using)
+            if reverse == field.auto_created:
+                ids = {instance.pk}
+            elif action == "pre_clear":
+                ids = set(rows.filter(**{field.name: instance}).values_list("pk", flat=True))
+            else:
+                ids = set(pk_set)
+            if ids:
+                refresh = partial(_refresh_roots, rows.filter(pk__in=ids), cfg)
+                transaction.on_commit(refresh, using=using)
+
+
 @receiver(post_save)
 def on_model_save(sender, instance, **kwargs):
     config = get_settings()
-    if not config.auto_index:
+    if not config.auto_index or kwargs.get("raw"):
         return
+    using = kwargs.get("using")
     model_cfg = _get_model_config(instance._meta.label)
-    if model_cfg is None:
-        return
-    if _should_skip_auto_index_on_update_fields(model_cfg, config, **kwargs):
-        return
-    if _should_skip_auth_user_noise(instance, model_cfg, config, **kwargs):
-        return
-    # Индексация только после коммита: фоновая задача перечитывает объект из
-    # БД, и до commit он может быть невидим (или транзакция откатится).
-    transaction.on_commit(lambda: _dispatch_index(instance))
+    if model_cfg is not None:
+        if _should_skip_auto_index_on_update_fields(model_cfg, config, **kwargs):
+            return
+        if _should_skip_auth_user_noise(instance, model_cfg, config, **kwargs):
+            return
+        transaction.on_commit(partial(_dispatch_index, instance), using=using)
+    if not kwargs.get("created"):
+        _refresh_dependents(instance, using, config)
 
 
 @receiver(post_delete)

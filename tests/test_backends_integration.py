@@ -170,3 +170,19 @@ def test_faiss_indexes_uuid_pk_model_end_to_end():
     assert len(results) == 1
     assert results[0]["pk"] == str(note.pk)
     assert results[0]["data"]["title"] == "uuid note"
+
+
+@pytest.mark.parametrize("backend", ["chroma_backend", "qdrant_backend", "faiss"])
+def test_portable_keyword_retrieval(request, backend):
+    from django_graph_search.ranking import keyword_search
+    if backend == "faiss":
+        pytest.importorskip("faiss")
+        from django_graph_search.backends.faiss import FaissBackend
+        store = FaissBackend()
+    else:
+        store = request.getfixturevalue(backend)
+    docs = _docs(2)
+    docs[1].metadata["text"] = "Special PX42"
+    store.add_documents(docs)
+    assert [h.id for h in keyword_search(store, "px42", 2, None)] == [docs[1].id]
+    assert not keyword_search(store, "px42", 2, {"model": "other"})

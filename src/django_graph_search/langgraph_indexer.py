@@ -23,7 +23,7 @@ inspect_model -> collect_fields -> enrich_document -> embed_batch -> persist
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Dict, List, Optional
 
 from django.db import models
@@ -33,6 +33,7 @@ from .components import ComponentMixin
 from .graph_resolver import GraphResolver
 from .indexer import make_doc_id, serialize_pk
 from .settings import GraphSearchConfig, ModelConfig
+from .relations import prepare_queryset
 from .utils import hash_text
 
 log = logging.getLogger(__name__)
@@ -127,17 +128,24 @@ def collect_fields_node(
     instances: List[models.Model] = state["instances"]
     cfg: ModelConfig = state["model_config"]
     rendered: List[Dict[str, Any]] = []
+    # Each labelled field already accounts for one occurrence. Keep unlabelled
+    # fields, explicitly requested repetitions and automatic graph context.
+    remaining = dict(cfg.weight_fields)
+    labelled = [section.field for section in template.sections]
+    if template.title_field:
+        labelled.append(template.title_field)
+    for path in labelled:
+        remaining[path] = max(0, round(remaining.get(path, 1)) - 1)
+    fallback = replace(cfg, weight_fields=remaining)
     for instance in instances:
         bag: Dict[str, Any] = {"_instance": instance}
-        if template.title_field:
+        if template.title_field and cfg.weight_fields.get(template.title_field, 1) > 0:
             bag["__title__"] = _resolve_text(resolver, instance, template.title_field)
         for section in template.sections:
-            if not section.field:
+            if not section.field or cfg.weight_fields.get(section.field, 1) <= 0:
                 continue
             bag[section.field] = _resolve_text(resolver, instance, section.field)
-        # Always include the original deterministic text as a safety net so
-        # we never index *less* information than the legacy pipeline.
-        bag["__legacy__"] = resolver.build_searchable_text(instance, cfg)
+        bag["__legacy__"] = resolver.build_searchable_text(instance, fallback)
         rendered.append(bag)
     state["rendered"] = rendered
     return state
@@ -321,7 +329,7 @@ class SmartIndexer(ComponentMixin):
     ) -> int:
         total = 0
         batch: List[models.Model] = []
-        for instance in queryset.iterator():
+        for instance in prepare_queryset(queryset, config).iterator(chunk_size=batch_size):
             batch.append(instance)
             if len(batch) >= batch_size:
                 total += self._index_batch(batch, config)

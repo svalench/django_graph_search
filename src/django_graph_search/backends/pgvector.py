@@ -77,6 +77,10 @@ class PgvectorBackend(BaseVectorStore):
                     exc,
                 )
             cursor.execute(create_sql)
+            cursor.execute(
+                f"CREATE INDEX IF NOT EXISTS {tbl}_fts_idx ON {tbl} "
+                "USING gin (to_tsvector('simple', coalesce(metadata->>'text', '')))"
+            )
             if self.distance == "cosine":
                 index_sql = (
                     f"CREATE INDEX IF NOT EXISTS {tbl}_embedding_cosine_idx ON {tbl} "
@@ -199,3 +203,29 @@ class PgvectorBackend(BaseVectorStore):
             cursor.execute(sql, params)
             row = cursor.fetchone()
         return int(row[0]) if row else 0
+
+    def keyword_search(self, query, limit, filters=None):
+        """PostgreSQL FTS on the same text that was embedded, including relations."""
+        self._ensure_table()
+        tbl = self.table_name
+        document = "to_tsvector('simple', coalesce(metadata->>'text', ''))"
+        constraint = " AND metadata @> %s::jsonb" if filters else ""
+        params = [query]
+        if filters:
+            params.append(json.dumps(filters))
+        params.append(limit)
+        sql = (
+            f"SELECT id, metadata, ts_rank_cd({document}, terms) AS relevance "
+            f"FROM {tbl}, plainto_tsquery('simple', %s) AS terms "
+            f"WHERE {document} @@ terms{constraint} "
+            "ORDER BY relevance DESC, id LIMIT %s"
+        )
+        with connections[self.using].cursor() as cursor:
+            cursor.execute(sql, params)
+            rows = cursor.fetchall()
+        return [
+            SearchResult(
+                str(key), float(score), meta if isinstance(meta, dict) else json.loads(meta)
+            )
+            for key, meta, score in rows
+        ]
