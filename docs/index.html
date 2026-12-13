@@ -107,8 +107,8 @@
       <a class="btn btn-ghost" href="https://pypi.org/project/django-graph-search/">PyPI</a>
     </div>
     <div class="install">
-      <div><span class="comment"># ChromaDB backend (recommended for local/dev)</span></div>
-      <div><span class="cmd">pip install</span> "django-graph-search[local,chromadb]"</div>
+      <div><span class="comment"># Qdrant, single-process local mode</span></div>
+      <div><span class="cmd">pip install</span> "django-graph-search[local,qdrant]"</div>
       <div style="margin-top:8px"><span class="comment"># or FAISS / Qdrant / pgvector / cloud embeddings</span></div>
       <div><span class="cmd">pip install</span> django-graph-search[faiss] &nbsp;<span class="comment"># qdrant · pgvector · openai · cohere · all</span></div>
     </div>
@@ -143,8 +143,8 @@ GRAPH_SEARCH = {
          <span class="tok-s">"fields"</span>: [<span class="tok-s">"name"</span>, <span class="tok-s">"description"</span>, <span class="tok-s">"category__name"</span>, <span class="tok-s">"tags__name"</span>]},
     ],
     <span class="tok-s">"VECTOR_STORE"</span>: {
-        <span class="tok-s">"BACKEND"</span>: <span class="tok-s">"django_graph_search.backends.ChromaDBBackend"</span>,
-        <span class="tok-s">"OPTIONS"</span>: {<span class="tok-s">"persist_directory"</span>: <span class="tok-s">"vector_db"</span>},
+        <span class="tok-s">"BACKEND"</span>: <span class="tok-s">"django_graph_search.backends.QdrantBackend"</span>,
+        <span class="tok-s">"OPTIONS"</span>: {<span class="tok-s">"path"</span>: <span class="tok-s">"vector_db"</span>},
     },
 }
 
@@ -164,9 +164,9 @@ $ curl <span class="tok-s">"http://localhost:8000/api/search/?q=red+phone&amp;li
     <table>
       <thead><tr><th>Backend</th><th>Best for</th><th>Server required</th></tr></thead>
       <tbody>
-        <tr><td>ChromaDB</td><td>Development, small-medium datasets</td><td class="no">No</td></tr>
+        <tr><td>ChromaDB</td><td>See the <a href="https://github.com/svalench/django_graph_search/blob/main/SECURITY.md">dependency notice</a></td><td class="no">No</td></tr>
         <tr><td>FAISS</td><td>High-speed CPU search, offline, optional disk persistence</td><td class="no">No</td></tr>
-        <tr><td>Qdrant</td><td>Production, large datasets, filtering</td><td class="yes">Yes</td></tr>
+        <tr><td>Qdrant</td><td>Local path or remote server</td><td>Only for multiple processes</td></tr>
         <tr><td>pgvector</td><td>Same PostgreSQL as Django, no separate vector server</td><td class="yes">PostgreSQL + <code>vector</code></td></tr>
       </tbody>
     </table>

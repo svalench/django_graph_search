@@ -38,3 +38,22 @@ assessment is not a proof that every possible Chroma configuration is safe.
 Do not expose the affected Chroma server to untrusted clients; use a different
 backend if that deployment is required. Reassess when upstream releases a fix
 or client usage changes.
+
+## Optional dependency review (2026-12-13)
+
+The [0.3.8 audit](https://github.com/svalench/django_graph_search/actions/runs/49161381603)
+found no known issues in the base runtime dependencies. The optional scan reported
+nine entries, including one duplicate. Four concern ChromaDB 1.5.9 (listed above)
+and four concern orjson 3.13.0, which ChromaDB requires.
+
+- [GHSA-gxwc-9pfr-x84p](https://github.com/advisories/GHSA-gxwc-9pfr-x84p)
+- [GHSA-xx49-6mph-j9xm](https://github.com/advisories/GHSA-xx49-6mph-j9xm)
+- [GHSA-8w9h-qcf8-jg86](https://github.com/advisories/GHSA-8w9h-qcf8-jg86)
+- [GHSA-x24x-6cph-g679](https://github.com/advisories/GHSA-x24x-6cph-g679)
+
+The audit and PyPI metadata listed no fixed versions at review time. This
+library does not call orjson directly. Transitive use by installed integrations
+still matters, including for local deployments. Avoid the `chromadb` and `all`
+extras while these findings remain unresolved. Choose only the extras needed,
+for example `local,qdrant`, or use PostgreSQL with `pgvector`. Check the resolved
+dependencies of your own environment before deploying.

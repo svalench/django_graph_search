@@ -3,10 +3,10 @@
 ## Upgrade
 
 **Local embeddings now require the `local` extra on fresh installs.** Select the
-same vector store as before. For example, with ChromaDB run
+same vector store as before. For example, with Qdrant run
 
 ```bash
-python -m pip install -U "django-graph-search[local,chromadb]==0.3.8"
+python -m pip install -U "django-graph-search[local,qdrant]==0.3.8"
 python manage.py build_search_index
 ```
 
@@ -14,6 +14,10 @@ Rebuild after upgrading to pick up deduplicated text. Delta cache keys have
 changed, so plan for a full embedding pass. Rebuilding with a hosted embedding
 provider may incur charges. The pgvector backend creates a GIN index on stored
 text on first table initialization. Allow index creation time on large tables.
+
+**Optional dependencies.** The base runtime audit passed. Avoid the optional
+`chromadb` and `all` extras pending upstream fixes for ChromaDB and orjson.
+See the [dependency review](https://github.com/svalench/django_graph_search/blob/v0.3.8/SECURITY.md).
 
 ## Search
 

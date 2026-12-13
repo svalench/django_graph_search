@@ -10,7 +10,7 @@
 > **Semantic and hybrid search for Django** — searches across FK, M2M, and reverse relations by traversing your model graph. Pluggable backends: ChromaDB, FAISS, Qdrant, pgvector.
 
 ```bash
-python -m pip install "django-graph-search[local,chromadb]"
+python -m pip install "django-graph-search[local,qdrant]"
 ```
 
 ## Why Django Graph Search?
@@ -49,25 +49,24 @@ not install a vector store. Quote extras so shells such as zsh do not interpret
 the brackets as filename patterns.
 
 ```bash
-# ChromaDB backend (recommended for local/dev)
-python -m pip install "django-graph-search[local,chromadb]"
-
 # FAISS backend (fast CPU similarity, no server needed)
 python -m pip install "django-graph-search[local,faiss]"
 
-# Qdrant backend (production, scalable)
+# Qdrant backend (local path or remote server)
 python -m pip install "django-graph-search[local,qdrant]"
 
 # pgvector (PostgreSQL extension)
 python -m pip install "django-graph-search[local,pgvector]"
 
-# ChromaDB with OpenAI / Cohere embeddings (configure the provider separately)
-python -m pip install "django-graph-search[chromadb,openai]"
-python -m pip install "django-graph-search[chromadb,cohere]"
+# Qdrant with OpenAI / Cohere embeddings (configure the provider separately)
+python -m pip install "django-graph-search[qdrant,openai]"
+python -m pip install "django-graph-search[qdrant,cohere]"
 
-# All backends + LangGraph
-python -m pip install "django-graph-search[all]"
 ```
+
+**Optional dependency notice.** Avoid `[chromadb]` and `[all]` while the
+[ChromaDB and orjson advisories](https://github.com/svalench/django_graph_search/blob/main/SECURITY.md)
+remain unresolved. The quick start uses local Qdrant.
 
 The base install requires only Django. The `local` extra installs
 `sentence-transformers` and its dependencies, including PyTorch. The model
@@ -157,11 +156,15 @@ Highlights vs **0.3.3** (full detail in [CHANGELOG.md](https://github.com/svalen
 
 ## Quick Start
 
-This walkthrough uses ChromaDB and local embeddings. Install the `[local,chromadb]`
+This walkthrough uses Qdrant and local embeddings. Install the `[local,qdrant]`
 extra above first. It assumes an existing Django project with a migrated
 `shop.Product` model and some saved products, including `name`, `description`,
 `category` (FK), and `tags` (M2M). Replace the model label and field paths with
 your own; the package does not create a `shop` app or sample records.
+
+Use the local Qdrant path from one process at a time. Stop the development
+server before running a separate indexing command. For multiple workers,
+configure a Qdrant server URL instead of a local path.
 
 ### 1. Add to INSTALLED_APPS
 
@@ -190,9 +193,9 @@ GRAPH_SEARCH = {
         #  "weight_fields": {"title": 2.0, "body": 1.0, "internal_note": 0.0}},
     ],
     "VECTOR_STORE": {
-        "BACKEND": "django_graph_search.backends.ChromaDBBackend",
+        "BACKEND": "django_graph_search.backends.QdrantBackend",
         "OPTIONS": {
-            "persist_directory": "vector_db",
+            "path": "vector_db",
             "collection_name": "django_search",
         },
     },
@@ -586,9 +589,9 @@ local ChromaDB usage. Chroma server deployments need a separate security review.
 
 | Backend | Best for | Server required |
 |---|---|---|
-| ChromaDB | Development, small-medium datasets | No |
+| ChromaDB | Review the optional dependency notice before installing | No |
 | FAISS | High-speed CPU search, offline | No |
-| Qdrant | Production, large datasets, filtering | Yes |
+| Qdrant | Local development or server deployments | Only for multiple processes |
 | **pgvector** (`django_graph_search.backends.PgvectorBackend`) | Same PostgreSQL as Django, no separate vector server | PostgreSQL + `vector` extension |
 
 > **FAISS persistence:** by default the FAISS index lives in process memory and is lost on restart. Pass `VECTOR_STORE.OPTIONS: {"persist_path": "vector_db/faiss.pkl"}` to save it to disk after every mutation and reload it on startup. The file is loaded with `pickle` — use only a **trusted local path** that untrusted users cannot overwrite (a malicious pickle is remote code execution).
