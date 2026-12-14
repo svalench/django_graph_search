@@ -105,6 +105,7 @@ jobs:
         python -m pip install --no-deps dist/*.whl
         # Isolated mode prevents imports from resolving to the checkout.
         python -I tests/test_distribution.py
+        python examples/store/manage.py test catalog
 
   dependency-audit:
     runs-on: ubuntu-latest

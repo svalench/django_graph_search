@@ -1,0 +1,153 @@
+# Shelf · Django Graph Search demo
+
+[Open the browser replay](https://svalench.github.io/django_graph_search/store.html)
+to browse all 10,000 products, compare 100 recorded searches and switch vector
+stores or hybrid weights. The replay shows first-round results with the median
+time of five runs per query. It works offline when saved as an HTML file.
+
+The Django shop accepts arbitrary queries and shows live timings. The bag
+stays in browser memory. All products, brands and prices are synthetic.
+
+## Run locally
+
+From the repository root, with Python 3.13 and a fresh virtual environment, run
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[local,faiss]"
+cd examples/store
+python manage.py migrate --run-syncdb
+python manage.py seed_store
+python manage.py runserver 127.0.0.1:8765 --noreload --nothreading
+```
+
+Open [the shop](http://127.0.0.1:8765/). The first index build downloads
+the model. The first live search loads it into memory. For examples try
+`VX45925`, `Plum noise cancelling Headphones`, `коврик для йоги` or
+`charge my mobile without a wall socket`. Try both weight settings on the SKU.
+
+The default uses SQLite and an exact FAISS flat L2 index. The generated database
+and index live under ignored `.data/`. Only use a local index you created
+yourself. FAISS persistence in 0.3.8 loads a pickle file. Run the server locally
+and stop it before rebuilding with `python manage.py seed_store --index-only`.
+The seed command refuses to overwrite an existing catalog. Its index rebuild
+clears the demo vector collection. Use a dedicated demo database.
+
+## PostgreSQL and pgvector
+
+Use a PostgreSQL server with the vector extension installed. From
+`examples/store`, set the standard connection variables to your test instance.
+
+```bash
+python -m pip install -e "../..[local,pgvector]" "psycopg[binary]"
+export STORE_DB=postgres
+export PGHOST=localhost PGPORT=5432 PGUSER=postgres
+createdb dgs_catalog_demo
+psql -d dgs_catalog_demo -c 'CREATE EXTENSION IF NOT EXISTS vector'
+python manage.py migrate --run-syncdb
+python manage.py seed_store
+python manage.py runserver 127.0.0.1:8765 --noreload --nothreading
+```
+
+Use a local password file or `PGPASSWORD` if required. The PostgreSQL configuration
+uses a dedicated `demo_vectors` table with HNSW cosine similarity and a GIN
+full-text index. Unset `STORE_DB` to return to SQLite.
+
+## Benchmark method
+
+Stop the server and run these commands once per configuration. The benchmark
+writes new reports under `.data/` by default. The recorded data bundled with the
+demo stays unchanged.
+
+```bash
+python manage.py benchmark --rounds 5
+python manage.py benchmark --balanced --rounds 5
+python manage.py test catalog
+python manage.py snapshot .data/store.html
+```
+
+Use `--output path/to/results.json.gz` for a compressed report. To update the
+browser replay, replace the matching [report files](reports/) with all four new
+runs, run the tests and then regenerate `python manage.py snapshot ../../docs/store.html`.
+The **Benchmarks** tab always shows recorded data. **Compare** uses the actual
+backend when running Django and the recordings when opened as a static file.
+
+### Catalog and labels
+
+[The fixed generator](catalog/inventory.py) creates 50 product types in ten
+departments, five brands, five editions and eight colors. Each edition has a
+feature tag. A deterministic shuffle assigns unique SKUs. The Django baseline
+searches the same resolved text used for embedding, including department (FK)
+and feature tag (M2M). This text is materialized during seeding, so the baseline
+does not pay for joins. The demo catalog is read-only.
+
+[The 100 labels](catalog/queries.py) are independent of the rankers. Each group
+has equal weight. Relevance is binary.
+
+| Group | Queries | Relevant set per query |
+|---|---:|---|
+| SKU | 20 | One exact product |
+| Full name | 20 | One exact product |
+| Attribute combination | 20 | All five brands with the requested type, feature and color |
+| English use case | 20 | All 200 variants of the designated type |
+| Russian query | 20 | All 200 variants of the designated type |
+
+Use-case and Russian labels test product type only. They do not grade secondary
+preferences within a type. English intents and Russian queries cover different
+types, so the difference between those groups is not a controlled language test.
+Repeated timings reuse the same 100 questions. Equal weighting of the five groups
+is an experimental choice, not a measured distribution of store traffic.
+
+### Retrieval and scoring
+
+- **Django** applies case-insensitive substring filters for every whitespace token.
+  It ranks exact SKU, exact name and name prefix first, then breaks ties by SKU.
+- **Semantic** calls the public `search` API with a limit of 10.
+- **Hybrid** retrieves up to 40 candidates per channel. Weighted reciprocal rank
+  fusion uses a constant of 60. The main comparison uses the library defaults
+  of 0.7 semantic and 0.3 keyword. The separate 0.5/0.5 check used the same
+  workload after observing the default results. Validate tuning on held-out
+  traffic before choosing weights for another application.
+
+At 70/30, a keyword-only rank-one item scores 0.3, while even a semantic-only
+rank-ten item scores about 0.61. Exact SKU matches can therefore disappear from
+the top ten. Equal weights help, but ties can still move a match away from first
+place. Prefer an explicit SKU lookup for deterministic code matching.
+
+Both engines use the same documents. FAISS uses exact L2 distance and a Python
+keyword scan. PostgreSQL uses approximate cosine search and full-text ranking
+with the simple configuration. These differences affect both timing and quality.
+The experiment compares complete configurations. It does not isolate database
+performance.
+
+[The runner](catalog/management/commands/benchmark.py) warms each method with
+three excluded queries and shuffles query/method pairs with a fixed seed in each
+of five sequential rounds. Each method has 500 samples. The separate equal-weight
+check adds another 500 samples per database. Wall time starts before the query
+and ends after product retrieval. The public search API also formats hits before
+the demo resolves them to product objects. There is no query-result cache.
+Initialization, rendering, network transport and scoring are outside the timer.
+
+- Hit@10 is the fraction of searches with any relevant product in the first ten.
+- MRR@10 averages reciprocal ranks of the first relevant item, with zero for misses.
+- nDCG@10 discounts binary matches by log2(rank + 1) and divides by the ideal
+  score given the number of relevant products. Missing ranks contribute zero.
+- p50 is the median and p95 is the nearest-rank 95th percentile of all 500 times.
+
+## Reference run
+
+December 14, 2026 on macOS 27.0.1 arm64, Python 3.13.7, Django 6.1.1,
+django-graph-search 0.3.8, PyTorch 2.14.0, Sentence Transformers 6.1.0.
+The model is `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`
+at revision `e8f8c211226b894fcb81acc59f3b34ba3efd5f42` with 384 dimensions.
+SQLite 3.50.4 used FAISS 1.15.1. PostgreSQL 16.2 used pgvector 0.6.2.
+Index construction used four CPU threads. Both timed searches used one PyTorch
+thread (`OMP_NUM_THREADS=1`) to avoid a local OpenMP runtime conflict.
+The demo sets one thread by default. To reproduce the indexing setting, prefix
+only the seed command with `OMP_NUM_THREADS=4`.
+
+Each compressed JSON file contains the package versions, catalog fingerprint,
+summary metrics by query group and all trials with query text, product IDs,
+round, latency and individual scores. The test suite checks all 4,000 trials
+against the labels and recomputes every aggregate.

@@ -13,6 +13,58 @@
 python -m pip install "django-graph-search[local,qdrant]"
 ```
 
+## 10,000-product search benchmark
+
+[Try the interactive store](https://svalench.github.io/django_graph_search/store.html) · [Run live Django search](examples/store/README.md) · [Raw rankings and timings](examples/store/reports/)
+
+**Django ORM was fastest. Hybrid search with equal weights found a relevant product
+in the top 10 for 91 of 100 queries on PostgreSQL and 93 on SQLite.** The default
+70/30 mix missed every exact SKU in this catalog. Try **SKU → 50 / 50** in the
+[recorded demo](https://svalench.github.io/django_graph_search/store.html) to see how
+the ranking changes. The live Django app also accepts free text.
+
+| Storage | Search | Hit@10 ↑ | MRR@10 ↑ | nDCG@10 ↑ | p50 ms ↓ | p95 ms ↓ |
+|---|---|---:|---:|---:|---:|---:|
+| PostgreSQL + pgvector | Django `icontains` | 60% | 0.600 | 0.600 | 5.696 | 7.708 |
+| | Semantic | 65% | 0.614 | 0.583 | 14.141 | 19.198 |
+| | Hybrid 70/30 | 66% | 0.646 | 0.631 | 15.458 | 22.644 |
+| | Hybrid 50/50¹ | **91%** | **0.831** | **0.837** | 15.636 | 18.599 |
+| SQLite + FAISS | Django `icontains` | 60% | 0.600 | 0.600 | 3.824 | 5.764 |
+| | Semantic | 73% | 0.660 | 0.637 | 13.563 | 19.604 |
+| | Hybrid 70/30 | 73% | 0.706 | 0.697 | 69.515 | 95.697 |
+| | Hybrid 50/50¹ | **93%** | **0.841** | **0.818** | 70.179 | 99.588 |
+
+¹ We ran the equal-weight check separately after seeing the SKU misses, using
+the same queries. It is an exploratory result. The library defaults are unchanged.
+
+### Which searches worked?
+
+Each column below covers 20 queries on PostgreSQL. Values count queries with
+at least one relevant product among the first ten results.
+
+| Method | SKU | Full name | Attributes | English use case | Russian query |
+|---|---:|---:|---:|---:|---:|
+| Django `icontains` | 20 | 20 | 20 | 0 | 0 |
+| Semantic | 0 | 15 | 19 | 16 | 15 |
+| Hybrid 70/30 | 0 | 15 | 20 | 16 | 15 |
+| Hybrid 50/50¹ | 20 | 20 | 20 | 16 | 15 |
+
+For exact codes, prefer a direct SKU lookup. For requests like *charge my mobile
+without a wall socket*, embeddings can find power banks without matching every
+word. On this dataset, PostgreSQL's indexed keyword retrieval made hybrid search
+much faster than scanning all 10,000 texts in the FAISS implementation.
+
+**Method.** Version 0.3.8, English synthetic catalog, 100 labeled queries, five
+shuffled rounds, one client, one CPU thread for PyTorch. Each row represents
+500 warm searches. Timings include query embedding when used and fetching
+product objects. Model loading, index construction, HTTP and rendering are
+excluded. The Django baseline matches every token with `icontains` on the same
+materialized text as the vector index and prioritizes exact SKU and name matches.
+Hit@10 measures whether the top ten contain a match. MRR rewards an earlier
+first match and nDCG rewards more relevant products near the top. This workload
+does not estimate production traffic or conversion rates.
+[Reproduction guide, labels and limitations](examples/store/README.md#benchmark-method).
+
 ## Why Django Graph Search?
 
 **Django Graph Search** builds search documents from related Django models and refreshes them when direct relations change.
