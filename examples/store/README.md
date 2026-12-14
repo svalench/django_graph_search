@@ -31,7 +31,7 @@ The hybrid column shows the selected semantic / keyword percentages or
 
 The default uses SQLite and an exact FAISS flat L2 index. The generated database
 and index live under ignored `.data/`. Only use a local index you created
-yourself. FAISS persistence in 0.3.8 loads a pickle file. Run the server locally
+yourself. FAISS persistence loads a pickle file. Run the server locally
 and stop it before rebuilding with `python manage.py seed_store --index-only`.
 The seed command refuses to overwrite an existing catalog. Its index rebuild
 clears the demo vector collection. Use a dedicated demo database.
