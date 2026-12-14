@@ -60,7 +60,7 @@ def environment():
             db = f"SQLite {cursor.fetchone()[0]}"
             backend = f"FAISS {version('faiss-cpu')}"
     return {
-        "source": "adaptive hybrid (post-0.3.8 checkout)",
+        "source": f"django-graph-search {version('django-graph-search')}",
         "database": db,
         "backend": backend,
         "model": settings.MODEL,

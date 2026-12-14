@@ -84,7 +84,7 @@
       <a href="#features">Features</a>
       <a href="#quickstart">Quickstart</a>
       <a href="#backends">Backends</a>
-      <a href="#release">0.3.8</a>
+      <a href="#release">0.3.9</a>
       <a href="https://github.com/svalench/django_graph_search">GitHub</a>
     </nav>
   </div>
@@ -175,16 +175,15 @@ $ curl <span class="tok-s">"http://localhost:8000/api/search/?q=red+phone&amp;li
 
 <section id="release">
   <div class="wrap">
-    <h2>What's new in 0.3.8</h2>
-    <p class="section-sub">Combine exact keyword matches with semantic results. Install the <code>local</code> extra for local embeddings and rebuild once after upgrading.</p>
+    <h2>What's new in 0.3.9</h2>
+    <p class="section-sub">Use <code>mode="adaptive"</code> to check product codes and choose hybrid weights automatically. Existing search defaults stay the same.</p>
     <ul class="checks">
-      <li><strong>Hybrid search</strong> with PostgreSQL full-text search and weighted rank fusion</li>
-      <li><strong>QuerySet support</strong> with filters, ordering and related objects</li>
-      <li><strong>Access policies</strong> for tenants and individual records</li>
-      <li><strong>Explanations</strong> with keyword ranks and field similarities</li>
-      <li><strong>Index updates</strong> on related saves and many-to-many changes</li>
+      <li><strong>Exact SKU lookup</strong> respects tenant, queryset and record permissions</li>
+      <li><strong>Adaptive ranking</strong> uses keyword coverage to choose weights for each query</li>
+      <li><strong>Diagnostics</strong> show the weights and reason in each adaptive result</li>
+      <li><strong>Demo store</strong> lets you <a href="store.html">compare searches on 10,000 products</a></li>
     </ul>
-    <p style="margin-top:24px"><a href="https://github.com/svalench/django_graph_search/blob/main/RELEASE_NOTES_0.3.8.md">Full release notes →</a></p>
+    <p style="margin-top:24px"><a href="https://github.com/svalench/django_graph_search/blob/main/RELEASE_NOTES_0.3.9.md">Full release notes →</a></p>
   </div>
 </section>
 

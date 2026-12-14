@@ -15,14 +15,14 @@ python -m pip install "django-graph-search[local,qdrant]"
 
 ## 10,000-product search benchmark
 
-[Try the interactive store](https://svalench.github.io/django_graph_search/store.html) · [Run live Django search](examples/store/README.md) · [Raw rankings and timings](examples/store/reports/)
+[Try the interactive store](https://svalench.github.io/django_graph_search/store.html) · [Run live Django search](https://github.com/svalench/django_graph_search/blob/main/examples/store/README.md) · [Raw rankings and timings](https://github.com/svalench/django_graph_search/tree/main/examples/store/reports/)
 
 **Adaptive hybrid put the right SKU first for all 20 codes on both databases.**
 For the full set of 100 queries it matched 50/50 on Hit@10 and improved the
 first result. Django ORM had the lowest median latency. Try **SKU** in the
 [recorded demo](https://svalench.github.io/django_graph_search/store.html)
 and switch between Adaptive, 70/30 and 50/50. The [adaptive mode](#adaptive-hybrid-search)
-is available in the source checkout after 0.3.8.
+is available starting with version 0.3.9.
 
 | Storage | Search | Hit@1 ↑ | Hit@10 ↑ | MRR@10 ↑ | nDCG@10 ↑ | p50 ms ↓ | p95 ms ↓ |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -81,7 +81,7 @@ independent traffic before deploying it.
 Hit@1 and Hit@10 measure whether a relevant product appears first or in the
 top ten. MRR rewards an earlier first match and nDCG rewards more relevant
 products near the top.
-[Reproduction guide, labels and limitations](examples/store/README.md#benchmark-method).
+[Reproduction guide, labels and limitations](https://github.com/svalench/django_graph_search/blob/main/examples/store/README.md#benchmark-method).
 
 ## Why Django Graph Search?
 
@@ -98,11 +98,11 @@ Want to check relation traversal without downloading an embedding model? The
 a product with a category and tags, then verifies that their text is included in
 the document to be indexed.
 
-**New in [0.3.8](https://github.com/svalench/django_graph_search/blob/main/RELEASE_NOTES_0.3.8.md)**
-— [hybrid search](#hybrid-search-and-explanations), [QuerySet support](#searching-a-queryset),
-[tenant and object permissions](#tenant-and-object-permissions) and field explanations.
-**Upgrade:** install the `local` extra for local embeddings. Rebuild existing indexes
-with `python manage.py build_search_index`. Budget for a full embedding pass.
+**New in [0.3.9](https://github.com/svalench/django_graph_search/blob/main/RELEASE_NOTES_0.3.9.md)**
+— [adaptive hybrid search](#adaptive-hybrid-search) with exact SKU lookup and
+automatic weights. Existing 0.3.8 indexes work unchanged. Rebuild if you add
+new indexed fields. For upgrades from earlier versions, follow the
+[0.3.8 migration guide](https://github.com/svalench/django_graph_search/blob/main/RELEASE_NOTES_0.3.8.md).
 
 ## Installation
 
@@ -418,11 +418,12 @@ request size accordingly.
 
 ### Adaptive hybrid search
 
-Available from this checkout after 0.3.8. Install with
-`python -m pip install -e ".[local,faiss]"` for the demo. Existing semantic
-and fixed-weight hybrid calls keep their defaults.
+Set `mode="adaptive"` in version 0.3.9 or later. Existing semantic and
+fixed-weight hybrid calls keep their defaults.
 
 ```python
+from django_graph_search import search
+
 # Include "sku" in the model's fields, e.g. ["name", "sku", "description"].
 hits = search("SKU: px-42", models=["shop.Product"], mode="adaptive")
 if hits:
@@ -699,7 +700,7 @@ GRAPH_SEARCH = {
 
 ## Supported Backends
 
-See [SECURITY.md](SECURITY.md) for current dependency advisories and supported
+See [SECURITY.md](https://github.com/svalench/django_graph_search/blob/main/SECURITY.md) for current dependency advisories and supported
 local ChromaDB usage. Chroma server deployments need a separate security review.
 
 | Backend | Best for | Server required |

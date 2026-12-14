@@ -7,9 +7,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.9] — 2026-12-14
+
 - Add opt-in adaptive hybrid ranking, scoped exact SKU lookup and weight
   diagnostics for Python, QuerySet and REST searches.
 - Compare adaptive and fixed ranking in the 10,000-product demo and report Hit@1.
+- Fix ChromaDB document counts with multiple metadata filters.
+  See the [release notes](RELEASE_NOTES_0.3.9.md).
 
 ## [0.3.8] — 2026-12-13
 
