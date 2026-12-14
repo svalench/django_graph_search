@@ -3,7 +3,7 @@
 import random
 from collections import defaultdict
 
-from .inventory import inventory
+from .inventory import BASE_SIZE, inventory
 
 # Each shopping intent is mapped to a single acceptable product type.
 INTENTS = (
@@ -53,10 +53,13 @@ RUSSIAN = (
 
 
 def cases():
-    rows = list(inventory())
+    # Sample the original block to compare identical queries at both sizes.
+    rows = []
     kinds = defaultdict(list)
     by_feature = defaultdict(list)
-    for row in rows:
+    for row in inventory():
+        if len(rows) < BASE_SIZE:
+            rows.append(row)
         kinds[row["kind"]].append(row["sku"])
         key = (row["kind"], row["feature"], row["color"])
         by_feature[key].append(row["sku"])

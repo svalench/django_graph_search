@@ -4,8 +4,8 @@ import os
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
-DATA = BASE_DIR / ".data"
-DATA.mkdir(exist_ok=True)
+DATA = BASE_DIR / ".data" / "100k"
+DATA.mkdir(parents=True, exist_ok=True)
 SECRET_KEY = "local-disposable-demo-only"
 DEBUG = False
 ALLOWED_HOSTS = ["localhost", "127.0.0.1", "testserver"]
@@ -19,7 +19,7 @@ if POSTGRES:
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.postgresql",
-            "NAME": "dgs_catalog_demo",
+            "NAME": "dgs_catalog_demo_100k",
             "USER": os.environ.get("PGUSER", "postgres"),
             "PASSWORD": os.environ.get("PGPASSWORD", ""),
             "HOST": os.environ.get("PGHOST", "localhost"),

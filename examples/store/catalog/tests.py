@@ -1,24 +1,32 @@
 """Model-free checks for the demo, ground truth, and all saved benchmark rows."""
 
 import gzip
+import itertools
 import json
 from collections import Counter, defaultdict
-from unittest.mock import patch
+from importlib.util import find_spec
+from tempfile import TemporaryDirectory
+from pathlib import Path
+from unittest import skipUnless
+from unittest.mock import Mock, patch
 
 from django.conf import settings
 from django.test import SimpleTestCase, TestCase
+from django.core.management.base import CommandError
 
-from .inventory import inventory, SIZE
+from .inventory import BASE_SIZE, inventory, SIZE
 from .management.commands.benchmark import score, summarize
+from .management.commands import seed_store
 from .models import Product, Department
 from .queries import cases
 from .search import django_search, MODES
+from .views import page_data
 
 
 class CatalogTests(SimpleTestCase):
     def test_inventory_and_relevance(self):
         rows = list(inventory())
-        self.assertEqual(len(rows), 10000)
+        self.assertEqual(len(rows), 100_000)
         self.assertEqual(len({p["sku"] for p in rows}), SIZE)
         self.assertEqual(len({p["name"] for p in rows}), SIZE)
         questions = list(cases())
@@ -33,9 +41,28 @@ class CatalogTests(SimpleTestCase):
                 "russian": 20,
             },
         )
-        expected = {"sku": 1, "name": 1, "attribute": 5, "intent": 200, "russian": 200}
+        expected = {"sku": 1, "name": 1, "attribute": 50, "intent": 2000, "russian": 2000}
+        baseline = {p["sku"] for p in rows[:BASE_SIZE]}
         for group, _, labels in questions:
             self.assertEqual(len(labels), expected[group])
+            if group in {"sku", "name"}:
+                self.assertTrue(labels.issubset(baseline))
+            else:
+                self.assertEqual(len(labels & baseline), expected[group] // 10)
+
+    @skipUnless(find_spec("numpy"), "Vector caching uses the local embedding extra.")
+    def test_vector_cache_keys_include_order_and_model_revision(self):
+        backend = Mock()
+        backend.embed_batch.return_value = [[0.5] * 384, [0.25] * 384]
+        with TemporaryDirectory() as directory, self.settings(DATA=Path(directory)):
+            encoder = seed_store.CachedEmbeddings(backend, Mock())
+            expected = encoder.embed_batch(["first", "second"])
+            self.assertEqual(encoder.embed_batch(["first", "second"]), expected)
+            backend.embed_batch.assert_called_once()
+            encoder.embed_batch(["second", "first"])
+            with self.settings(REVISION="changed"):
+                encoder.embed_batch(["first", "second"])
+            self.assertEqual(backend.embed_batch.call_count, 3)
 
     def test_scoring(self):
         self.assertEqual(score([], {"a"})["hit10"], 0)
@@ -90,6 +117,25 @@ class CatalogTests(SimpleTestCase):
         self.assertEqual(len(fingerprints), 1)
 
 
+class SeedTests(TestCase):
+    def test_seed_batches_preserve_relations_and_resolved_text(self):
+        records = list(itertools.islice(inventory(), 5))
+        with (
+            patch.object(seed_store, "BATCH", 2),
+            patch.object(seed_store, "inventory", return_value=[row.copy() for row in records]),
+        ):
+            seed_store.populate()
+        rows = list(Product.objects.order_by("pk"))
+        self.assertEqual(len(rows), len(records))
+        for obj, record in zip(rows, records):
+            self.assertEqual(obj.sku, record["sku"])
+            self.assertEqual(obj.tags.get().name, record["feature"])
+            self.assertIn(record["department"], obj.search_text)
+            self.assertIn(record["feature"], obj.search_text)
+        with self.assertRaises(CommandError):
+            seed_store.populate()
+
+
 class StoreTests(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -110,8 +156,30 @@ class StoreTests(TestCase):
         self.assertEqual(django_search("VX12345"), [self.item])
         self.assertEqual(django_search("Ivory toaster"), [])
 
+    def test_compact_catalog(self):
+        Product.objects.create(
+            name="Dune Headphones Air Ivory",
+            sku="VX99999",
+            kind=self.item.kind,
+            color=self.item.color,
+            description=self.item.description,
+            department=self.item.department,
+            price=102,
+        )
+        data = page_data(replay=True)
+        self.assertEqual(len(data["variants"]), 1)
+        for obj in Product.objects.all():
+            brand, variant, price = data["products"][obj.sku]
+            suffix, kind, color, dept, _ = data["variants"][variant]
+            self.assertEqual(f"{brand} {suffix}", obj.name)
+            self.assertEqual(
+                (kind, color, dept, price), ("Headphones", "Ivory", "Audio", obj.price)
+            )
+
     def test_interface(self):
-        self.assertContains(self.client.get("/"), "Vela Headphones Air Ivory")
+        page = self.client.get("/")
+        self.assertContains(page, "100,000 products")
+        self.assertContains(page, "Headphones Air Ivory")
         with patch("catalog.search.search", return_value=[{"pk": self.item.pk}]) as retrieve:
             data = self.client.get("/search/", {"q": "wireless", "mix": "50"}).json()
             self.assertEqual(list(data), ["django", "semantic", "balanced"])
@@ -129,7 +197,6 @@ class StoreTests(TestCase):
             self.assertEqual(self.client.get("/search/", {"q": query}).status_code, 400)
 
     def test_auto_detects_explicit_sku_field(self):
-        from unittest.mock import Mock
         from django_graph_search.searcher import Searcher
 
         store, embeddings = Mock(), Mock()
