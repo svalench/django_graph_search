@@ -13,75 +13,86 @@
 python -m pip install "django-graph-search[local,qdrant]"
 ```
 
-## 10,000-product search benchmark
+## 100,000-product search benchmark
 
 [Try the interactive store](https://svalench.github.io/django_graph_search/store.html) · [Run live Django search](https://github.com/svalench/django_graph_search/blob/main/examples/store/README.md) · [Raw rankings and timings](https://github.com/svalench/django_graph_search/tree/main/examples/store/reports/)
 
-**Adaptive hybrid put the right SKU first for all 20 codes on both databases.**
-For the full set of 100 queries it matched 50/50 on Hit@10 and improved the
-first result. Django ORM had the lowest median latency. Try **SKU** in the
-[recorded demo](https://svalench.github.io/django_graph_search/store.html)
-and switch between Adaptive, 70/30 and 50/50. The [adaptive mode](#adaptive-hybrid-search)
-is available starting with version 0.3.9.
+**Adaptive hybrid ranked a relevant product first for 88 of 100 queries on
+PostgreSQL and 90 on SQLite.** It put all 20 exact SKUs first on both
+backends. The median adaptive search took **24 ms** with pgvector and
+**552 ms** with FAISS. Semantic search had the lowest median latency in
+both configurations.
 
 | Storage | Search | Hit@1 ↑ | Hit@10 ↑ | MRR@10 ↑ | nDCG@10 ↑ | p50 ms ↓ | p95 ms ↓ |
 |---|---|---:|---:|---:|---:|---:|---:|
-| PostgreSQL + pgvector | Django `icontains` | 60% | 60% | 0.600 | 0.600 | 6.087 | 9.499 |
-|  | Semantic | 60% | 65% | 0.614 | 0.583 | 16.543 | 38.251 |
-|  | Hybrid 70/30 | 64% | 66% | 0.646 | 0.631 | 17.518 | 38.797 |
-|  | Hybrid 50/50 | 76% | 91% | 0.831 | 0.837 | 14.756 | 17.278 |
-|  | Adaptive hybrid | 89% | 91% | 0.896 | 0.885 | 17.042 | 32.455 |
-| SQLite + FAISS | Django `icontains` | 60% | 60% | 0.600 | 0.600 | 4.104 | 9.799 |
-|  | Semantic | 63% | 73% | 0.660 | 0.637 | 14.232 | 52.817 |
-|  | Hybrid 70/30 | 70% | 73% | 0.706 | 0.697 | 73.983 | 182.034 |
-|  | Hybrid 50/50 | 76% | 93% | 0.841 | 0.818 | 69.438 | 128.857 |
-|  | Adaptive hybrid | 91% | 93% | 0.916 | 0.911 | 72.626 | 208.553 |
-
-### What changed for product codes?
-
-| Storage | Search | SKU Hit@1 | SKU Hit@10 | SKU p50 ms |
-|---|---|---:|---:|---:|
-| PostgreSQL + pgvector | Django `icontains` | 100% | 100% | 5.619 |
-|  | Semantic | 0% | 0% | 16.296 |
-|  | Hybrid 70/30 | 0% | 0% | 17.991 |
-|  | Hybrid 50/50 | 50% | 100% | 14.723 |
-|  | Adaptive hybrid | 100% | 100% | 8.576 |
-| SQLite + FAISS | Django `icontains` | 100% | 100% | 3.814 |
-|  | Semantic | 0% | 0% | 13.739 |
-|  | Hybrid 70/30 | 0% | 0% | 66.843 |
-|  | Hybrid 50/50 | 30% | 100% | 64.014 |
-|  | Adaptive hybrid | 100% | 100% | 5.248 |
-
-A fixed 70/30 mix can bury a first-place keyword hit behind ten semantic
-results. Equal weights restore the match to the top ten but can leave it
-below an unrelated result. Adaptive mode checks the visible, indexed
-product code before running fusion. A verified SKU returns just the matching
-product in this catalog.
-
-The other 80 queries test full names, attributes, English use cases and
-Russian queries. On PostgreSQL, adaptive search found a top-ten match for
-20/20 names, 20/20 attribute combinations, 16/20 use cases and 15/20 Russian
-queries. Both backends chose 40/60 for all names and attribute combinations.
-FAISS's keyword scan returned partial matches for 19 use cases, triggering
-80/20. PostgreSQL full-text search required all terms and fell back to
-semantic results for all 20 use cases.
-
-**Method.** Same synthetic catalog, embedding model and labels as the
-[previous run](https://github.com/svalench/django_graph_search/tree/8162d7a/examples/store/reports).
-Five shuffled rounds with one client and one PyTorch thread. Each row in the
-first table summarizes 500 warm searches, including embedding when needed
-and product retrieval. The SKU table covers 100 searches per method.
-Model loading, index construction, HTTP and rendering are excluded.
-The Django baseline matches every token with `icontains` on the same
-materialized text and prioritizes exact SKU and name matches.
-The 50/50 check ran separately. Latency varies with machine load, especially
-at p95. This workload informed the design, so validate the policy on
-independent traffic before deploying it.
+| PostgreSQL + pgvector | Django `icontains` | 60% | 60% | 0.600 | 0.600 | 22.427 | 46.900 |
+|  | Semantic | 52% | 55% | 0.529 | 0.514 | 15.595 | 21.128 |
+|  | Hybrid 70/30 | 55% | 55% | 0.550 | 0.542 | 22.596 | 29.673 |
+|  | Hybrid 50/50 | 74% | 88% | 0.810 | 0.798 | 23.302 | 40.666 |
+|  | Adaptive hybrid | 88% | 88% | 0.880 | 0.872 | 24.251 | 88.711 |
+| SQLite + FAISS | Django `icontains` | 60% | 60% | 0.600 | 0.600 | 33.503 | 83.927 |
+|  | Semantic | 60% | 68% | 0.630 | 0.622 | 19.732 | 65.312 |
+|  | Hybrid 70/30 | 67% | 70% | 0.681 | 0.684 | 563.956 | 1253.839 |
+|  | Hybrid 50/50 | 76% | 92% | 0.838 | 0.812 | 534.110 | 600.739 |
+|  | Adaptive hybrid | 90% | 92% | 0.908 | 0.911 | 551.890 | 1152.367 |
 
 Hit@1 and Hit@10 measure whether a relevant product appears first or in the
 top ten. MRR rewards an earlier first match and nDCG rewards more relevant
-products near the top.
-[Reproduction guide, labels and limitations](https://github.com/svalench/django_graph_search/blob/main/examples/store/README.md#benchmark-method).
+products near the top. Each row summarizes 500 warm searches.
+
+### What changed from 10,000 to 100,000 products?
+
+We kept the [original 10,000 products and 100 query strings](https://github.com/svalench/django_graph_search/tree/v0.3.9/examples/store/reports)
+and added 45 brands. A name or SKU still has one correct result. An attribute
+query now has 50 relevant products and a product type has 2,000. The comparison
+measures competition from similar variants. Timings come from separate runs
+on the same machine and can vary with load.
+
+| Storage | Search | Hit@1 · 10k → 100k | Hit@10 · 10k → 100k | Median ms · 10k → 100k |
+|---|---|---:|---:|---:|
+| PostgreSQL + pgvector | Django `icontains` | 60% → 60% | 60% → 60% | 6.09 → 22.43 |
+|  | Semantic | 60% → 52% | 65% → 55% | 16.54 → 15.60 |
+|  | Hybrid 70/30 | 64% → 55% | 66% → 55% | 17.52 → 22.60 |
+|  | Hybrid 50/50 | 76% → 74% | 91% → 88% | 14.76 → 23.30 |
+|  | Adaptive hybrid | 89% → 88% | 91% → 88% | 17.04 → 24.25 |
+| SQLite + FAISS | Django `icontains` | 60% → 60% | 60% → 60% | 4.10 → 33.50 |
+|  | Semantic | 63% → 60% | 73% → 68% | 14.23 → 19.73 |
+|  | Hybrid 70/30 | 70% → 67% | 73% → 70% | 73.98 → 563.96 |
+|  | Hybrid 50/50 | 76% → 76% | 93% → 92% | 69.44 → 534.11 |
+|  | Adaptive hybrid | 91% → 90% | 93% → 92% | 72.63 → 551.89 |
+
+### Where did adaptive search succeed?
+
+Each column counts queries with a relevant product at the indicated cutoff.
+
+| Query group (20 each) | PostgreSQL Hit@1 | PostgreSQL Hit@10 | SQLite Hit@1 | SQLite Hit@10 |
+|---|---:|---:|---:|---:|
+| Exact SKU | 20 | 20 | 20 | 20 |
+| Full product name | 20 | 20 | 19 | 20 |
+| Attributes | 20 | 20 | 20 | 20 |
+| English use case | 15 | 15 | 15 | 16 |
+| Russian query | 13 | 13 | 16 | 16 |
+
+**Exact codes.** PostgreSQL's median adaptive SKU latency rose from 8.6 to
+85.1 ms. For `VX45925`, `EXPLAIN ANALYZE` showed sequential scans for
+both the case-insensitive SKU lookup and the JSONB index-membership check.
+On SQLite the median rose from 5.2 to 39.1 ms. Exact matches skip query
+embedding, but still check visibility and index membership.
+
+**Other queries.** FAISS uses a Python keyword scan over the entire catalog
+for hybrid searches. PostgreSQL uses a GIN full-text index. The vector
+searches also differ, with exact L2 on FAISS and approximate cosine on
+pgvector. These numbers compare the complete configurations.
+
+**Method.** django-graph-search 0.3.9, the same multilingual MiniLM model
+and document vectors for both stores, five shuffled rounds, one client
+and one PyTorch thread. Timings include query embedding when used and
+retrieving product objects. Model loading, indexing, HTTP and rendering
+are excluded. The Django baseline applies `icontains` to every query token
+on the same materialized text and prioritizes exact SKU and name matches.
+The 50/50 check ran separately. The workload informed the adaptive rules.
+Validate them on independent traffic before deployment.
+[Reproduction guide and labels](https://github.com/svalench/django_graph_search/blob/main/examples/store/README.md#benchmark-method).
 
 ## Why Django Graph Search?
 

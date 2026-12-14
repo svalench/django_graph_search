@@ -1,6 +1,14 @@
 const $ = (id) => document.getElementById(id);
 const db = JSON.parse($("data").textContent);
-const { products, queries, reports, replay } = db;
+const { queries, reports, replay } = db;
+const products = Object.create(null);
+for (const [sku, [brand, variant, price]] of Object.entries(db.products)) {
+  const [suffix, kind, color, dept, tag] = db.variants[variant];
+  products[sku] = [brand + " " + suffix, price, kind, color, dept, tag];
+}
+delete db.products;
+delete db.variants;
+$("data").remove();
 const ids = Object.keys(products),
   prompts = Object.keys(queries);
 const html = (value) =>
@@ -181,14 +189,20 @@ function tab(key) {
   if (key === "browse") browse();
   window.scrollTo(0, 0);
 }
+let searchText;
 function browse() {
   const q = $("filter").value.toLowerCase(),
     dept = $("department").value;
-  const subset = ids.filter(
-    (id) =>
-      (!dept || products[id][4] === dept) &&
-      [id, ...products[id]].join(" ").toLowerCase().includes(q),
-  );
+  if (q && !searchText) {
+    searchText = ids.map((id) => [id, ...products[id]].join(" ").toLowerCase());
+  }
+  const subset =
+    !dept && !q
+      ? ids
+      : ids.filter(
+          (id, index) =>
+            (!dept || products[id][4] === dept) && (!q || searchText[index].includes(q)),
+        );
   const size = 20;
   $("items").innerHTML =
     subset

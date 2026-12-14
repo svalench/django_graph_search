@@ -3,7 +3,19 @@
 import itertools
 import random
 
-BRANDS = ("Vela", "Alto", "Kite", "Forma", "Dune")
+# Keep the original 10,000 rows as the first block, including prices and SKUs.
+BRAND_GROUPS = (
+    ("Vela", "Alto", "Kite", "Forma", "Dune"),
+    ("Orvia", "Sola", "Fenn", "Lumo", "Aster"),
+    ("Pavo", "Haven", "Tern", "Oriel", "Brio"),
+    ("Edda", "Rivo", "Nomi", "Coda", "Lark"),
+    ("Mira", "Axon", "Daro", "Linden", "Sable"),
+    ("Nexa", "Fjord", "Faro", "Vale", "Della"),
+    ("Lira", "Bora", "Vanto", "Kora", "Onda"),
+    ("Zeno", "Terra", "Cove", "Mello", "Iris"),
+    ("Aero", "Elio", "Runa", "Opal", "Ridge"),
+    ("Arvo", "Ember", "Moss", "Gale", "Kivo"),
+)
 COLORS = ("Black", "Ivory", "Sage", "Coral", "Cobalt", "Sand", "Plum", "Silver")
 EDITIONS = ("One", "Air", "Plus", "Pro", "Max")
 DEPARTMENTS = (
@@ -73,22 +85,28 @@ Phone stand|Hands free support for video calls at a desk|folding,adjustable,magn
 """
 
 KINDS = [row.split("|") for row in DATA.strip().splitlines()]
-SIZE = len(KINDS) * len(BRANDS) * len(EDITIONS) * len(COLORS)
+BASE_SIZE = len(KINDS) * len(BRAND_GROUPS[0]) * len(EDITIONS) * len(COLORS)
+SIZE = BASE_SIZE * len(BRAND_GROUPS)
 
 
 def inventory():
-    combinations = list(itertools.product(range(len(KINDS)), BRANDS, range(5), COLORS))
     rng = random.Random(138)
-    rng.shuffle(combinations)
-    for i, (kind_id, brand, edition, color) in enumerate(combinations, 1):
-        kind, description, features, base = KINDS[kind_id]
-        yield {
-            "sku": f"VX{(i * 7919) % 100000:05d}",
-            "name": f"{brand} {kind} {EDITIONS[edition]} {color}",
-            "kind": kind,
-            "color": color,
-            "description": description,
-            "department": DEPARTMENTS[kind_id // 5],
-            "price": int(base) + edition * 7 + rng.randrange(7),
-            "feature": features.split(",")[edition].strip(),
-        }
+    for block, brands in enumerate(BRAND_GROUPS):
+        combinations = list(
+            itertools.product(range(len(KINDS)), brands, range(len(EDITIONS)), COLORS)
+        )
+        rng.shuffle(combinations)
+        for i, (kind_id, brand, edition, color) in enumerate(
+            combinations, block * BASE_SIZE + 1
+        ):
+            kind, description, features, base = KINDS[kind_id]
+            yield {
+                "sku": f"VX{(i * 7919) % 100000:05d}",
+                "name": f"{brand} {kind} {EDITIONS[edition]} {color}",
+                "kind": kind,
+                "color": color,
+                "description": description,
+                "department": DEPARTMENTS[kind_id // 5],
+                "price": int(base) + edition * 7 + rng.randrange(7),
+                "feature": features.split(",")[edition].strip(),
+            }

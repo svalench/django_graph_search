@@ -38,7 +38,8 @@ def benchmark_data():
                 timings.setdefault((query, mode), []).append(trial["ms"])
                 if trial["round"] == 1:
                     answers.setdefault(query, {})[mode] = {
-                        "ids": trial["top10"], "ranking": trial.get("ranking")
+                        "ids": trial["top10"],
+                        "ranking": trial.get("ranking"),
                     }
         for (query, mode), values in timings.items():
             answers[query][mode]["ms"] = median(values)
@@ -47,13 +48,21 @@ def benchmark_data():
 
 
 def page_data(replay=False):
+    # The 50 brands share 2,000 variants. Send each variant's details just once
+    # so the offline replay can include every SKU without repeating the full text.
     rows = Product.objects.order_by("sku").values_list(
         "sku", "name", "price", "kind", "color", "department__name", "tags__name"
     )
+    variants, products = {}, {}
+    for sku, name, price, kind, color, department, tag in rows.iterator(chunk_size=5000):
+        brand, _, suffix = name.partition(" ")
+        variant = (suffix, kind, color, department, tag)
+        products[sku] = (brand, variants.setdefault(variant, len(variants)), price)
     return {
         "replay": replay,
         "backend": "postgres" if settings.POSTGRES else "sqlite",
-        "products": {sku: details for sku, *details in rows},
+        "products": products,
+        "variants": list(variants),
         "departments": DEPARTMENTS,
         "reports": benchmark_data(),
         "queries": {q: [group, sorted(keys)] for q, (group, keys) in questions().items()},
