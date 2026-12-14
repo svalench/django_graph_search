@@ -13,6 +13,7 @@ const title = {
   semantic: "Semantic",
   hybrid: "Hybrid",
   balanced: "Hybrid 50/50",
+  adaptive: "Adaptive hybrid",
 };
 const names = { postgres: "PostgreSQL + pgvector", sqlite: "SQLite + FAISS" };
 const groups = {
@@ -74,7 +75,18 @@ function shortcuts() {
 }
 function render(query, response) {
   const relevant = queries[query]?.[1];
-  const methods = ["django", "semantic", $("mix").value === "50" ? "balanced" : "hybrid"];
+  const hybrid = { auto: "adaptive", 70: "hybrid", 50: "balanced" }[$("mix").value];
+  const methods = ["django", "semantic", hybrid];
+  const ranking = response[hybrid].ranking;
+  const caption =
+    ranking?.reason === "exact_sku"
+      ? "Exact SKU"
+      : ranking
+        ? "Auto · " +
+          Math.round(100 * ranking.semantic_weight) +
+          " / " +
+          Math.round(100 * ranking.keyword_weight)
+        : "RRF · " + $("mix").selectedOptions[0].text;
   $("results").innerHTML = methods
     .map((key, i) => {
       const { ids: found, ms } = response[key],
@@ -97,9 +109,7 @@ function render(query, response) {
         ms.toFixed(1) +
         " ms</span></div>" +
         '<div class="caption"><span>' +
-        ["All terms · icontains", "Vector similarity", "RRF · " + $("mix").selectedOptions[0].text][
-          i
-        ] +
+        ["All terms · icontains", "Vector similarity", caption][i] +
         '</span><span class="' +
         (relevant ? (match ? "match" : "miss") : "") +
         '">' +
@@ -258,7 +268,7 @@ function stats() {
       ([key, { summary }]) =>
         "<h2>" +
         names[key] +
-        '</h2><div class="table"><table><thead><tr><th>Method</th><th>p50, ms</th><th>p95, ms</th><th>MRR@10</th><th>nDCG@10</th><th>Hit@10</th></tr></thead><tbody>' +
+        '</h2><div class="table"><table><thead><tr><th>Method</th><th>p50, ms</th><th>p95, ms</th><th>MRR@10</th><th>nDCG@10</th><th>Hit@1</th><th>Hit@10</th></tr></thead><tbody>' +
         Object.entries(title)
           .map(([mode, name]) => {
             const v = summary[mode + ".all"];
@@ -274,6 +284,9 @@ function stats() {
               v.mrr10.toFixed(3) +
               "</td><td>" +
               v.ndcg10.toFixed(3) +
+              "</td><td>" +
+              Math.round(100 * v.hit1) +
+              "%" +
               '</td><td style="--fill:' +
               100 * v.hit10 +
               '%">' +

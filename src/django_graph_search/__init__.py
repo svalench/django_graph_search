@@ -10,7 +10,7 @@ default_app_config = "django_graph_search.apps.DjangoGraphSearchConfig"
 
 
 def search(query: str, models=None, limit: int | None = None, *, user=None, tenant=None,
-           mode="semantic", semantic_weight=0.7, keyword_weight=0.3, explain=False):
+           mode="semantic", semantic_weight=None, keyword_weight=None, explain=False):
     return Searcher(user=user, tenant=tenant).search(
         query, models=models, limit=limit, mode=mode, semantic_weight=semantic_weight,
         keyword_weight=keyword_weight, explain=explain,

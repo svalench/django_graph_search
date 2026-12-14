@@ -37,7 +37,9 @@ def benchmark_data():
                 query, mode = trial["query"], trial["mode"]
                 timings.setdefault((query, mode), []).append(trial["ms"])
                 if trial["round"] == 1:
-                    answers.setdefault(query, {})[mode] = {"ids": trial["top10"]}
+                    answers.setdefault(query, {})[mode] = {
+                        "ids": trial["top10"], "ranking": trial.get("ranking")
+                    }
         for (query, mode), values in timings.items():
             answers[query][mode]["ms"] = median(values)
         reports[key] = {"summary": summary, "answers": answers}
@@ -68,9 +70,13 @@ def compare(request):
     query = request.GET.get("q", "").strip()
     if not query or len(query) > 160 or len(query.split()) > 20:
         return JsonResponse({"error": "Use 1–20 words, up to 160 characters."}, status=400)
-    modes = MODES if request.GET.get("mix") != "50" else (*MODES[:2], "balanced")
+    mix = {"70": "hybrid", "50": "balanced", "auto": "adaptive"}
+    selected = mix.get(request.GET.get("mix", "auto"))
+    if not selected:
+        return JsonResponse({"error": "Invalid hybrid weights."}, status=400)
+    modes = (*MODES[:2], selected)
     results = {}
     for mode in modes:
-        rows, elapsed = run(query, mode)
-        results[mode] = {"ids": [row.sku for row in rows], "ms": elapsed}
+        rows, elapsed, ranking = run(query, mode)
+        results[mode] = {"ids": [row.sku for row in rows], "ms": elapsed, "ranking": ranking}
     return JsonResponse(results)

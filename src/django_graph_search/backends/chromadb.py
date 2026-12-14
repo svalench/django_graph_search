@@ -227,7 +227,10 @@ class ChromaDBBackend(BaseVectorStore):
 
     def count_documents(self, filters: Optional[Dict[str, Any]] = None) -> int:
         if filters:
-            data = self.collection.get(where=filters, include=[])
+            where = filters if len(filters) == 1 else {
+                "$and": [{key: value} for key, value in filters.items()]
+            }
+            data = self.collection.get(where=where, include=[])
             ids = data.get("ids") or []
             return len(ids)
         return int(self.collection.count())

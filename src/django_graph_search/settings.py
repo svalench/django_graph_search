@@ -8,6 +8,7 @@ from django.conf import settings as django_settings
 from django.utils.module_loading import import_string
 
 from .exceptions import ConfigurationError
+from .graph_resolver import SENSITIVE_FIELD_NAMES
 
 
 DEFAULTS: Dict[str, Any] = {
@@ -109,6 +110,7 @@ class ModelConfig:
     skip_update_fields: Tuple[str, ...] = field(default_factory=tuple)
     tenant_field: Optional[str] = None
     queryset_filter: Optional[str] = None
+    sku_field: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -258,6 +260,16 @@ def _normalize_weight_fields(raw: Any) -> Dict[str, float]:
     return out
 
 
+def _sku_field(item, fields):
+    name = item.get("sku_field", "sku" if "sku" in fields else None)
+    if name is None:
+        return None
+    if (not isinstance(name, str) or not name.isidentifier() or "__" in name
+            or name not in fields or name in SENSITIVE_FIELD_NAMES):
+        raise ConfigurationError("sku_field must name an explicitly listed direct field.")
+    return name
+
+
 def _validate_models(models: Iterable[Dict[str, Any]], depth_default: int) -> List[ModelConfig]:
     normalized: List[ModelConfig] = []
     for item in models:
@@ -296,6 +308,7 @@ def _validate_models(models: Iterable[Dict[str, Any]], depth_default: int) -> Li
                 skip_update_fields=skip_update_fields,
                 tenant_field=item.get("tenant_field"),
                 queryset_filter=item.get("queryset_filter"),
+                sku_field=_sku_field(item, fields),
             )
         )
     return normalized

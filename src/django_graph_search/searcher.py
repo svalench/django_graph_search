@@ -69,8 +69,8 @@ class Searcher(ComponentMixin):
         limit: Optional[int] = None,
         *,
         mode: str = "semantic",
-        semantic_weight: float = 0.7,
-        keyword_weight: float = 0.3,
+        semantic_weight: Optional[float] = None,
+        keyword_weight: Optional[float] = None,
         explain: bool = False,
     ) -> List[dict]:
         limit = self.config.default_results_limit if limit is None else limit

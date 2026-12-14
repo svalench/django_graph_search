@@ -26,7 +26,7 @@
 </div>
 <div class="tools">
   <div class="line"><strong id="source"></strong><select id="engine" aria-label="Benchmark configuration"><option value="postgres">PostgreSQL + pgvector</option><option value="sqlite">SQLite + FAISS</option></select></div>
-  <label>Semantic / keyword <select id="mix"><option value="70">70 / 30</option><option value="50">50 / 50</option></select></label>
+  <label>Semantic / keyword <select id="mix"><option value="auto">Adaptive</option><option value="70">70 / 30</option><option value="50">50 / 50</option></select></label>
 </div>
 <div id="results" class="columns" aria-live="polite"></div>
 <p class="hint" id="note"></p>
@@ -40,9 +40,9 @@
 <section id="stats" hidden>
   <div class="kicker">100 queries × 5 rounds per method</div>
   <h1>Benchmark results</h1>
-  <p>Hit@10 counts searches with at least one relevant product in the first ten. Latencies are warm, single-client timings. Lower is faster.</p>
+  <p>Hit@1 counts relevant first results. Hit@10 counts searches with a match in the first ten. Latencies are warm, single-client timings. Lower is faster.</p>
   <div id="tables"></div>
-  <p class="hint">A balanced mix was measured separately on the same queries. These synthetic results describe this catalog only.</p>
+  <p class="hint">Adaptive checks exact SKUs first and selects weights from word matches. Hybrid 50/50 was measured separately on the same queries. These synthetic results describe this catalog only.</p>
 </section>
 </main>
 <footer class="wrap">Shelf &nbsp; / &nbsp; Synthetic demo store · Prices in USD · No real purchases</footer>

@@ -26,6 +26,7 @@ def score(skus, relevant):
     positions = [pos for pos, sku in enumerate(skus, 1) if sku in relevant]
     ideal = sum(1 / math.log2(pos + 1) for pos in range(1, min(LIMIT, len(relevant)) + 1))
     return {
+        "hit1": int(positions[:1] == [1]),
         "hit10": int(bool(positions)),
         "mrr10": 1 / positions[0] if positions else 0,
         "ndcg10": sum(1 / math.log2(pos + 1) for pos in positions) / ideal,
@@ -40,7 +41,7 @@ def summarize(samples):
         "p95_ms": round(times[math.ceil(0.95 * len(times)) - 1], 3),
         **{
             key: round(mean(row[key] for row in samples), 5)
-            for key in ("hit10", "mrr10", "ndcg10")
+            for key in ("hit1", "hit10", "mrr10", "ndcg10")
         },
     }
 
@@ -59,6 +60,7 @@ def environment():
             db = f"SQLite {cursor.fetchone()[0]}"
             backend = f"FAISS {version('faiss-cpu')}"
     return {
+        "source": "adaptive hybrid (post-0.3.8 checkout)",
         "database": db,
         "backend": backend,
         "model": settings.MODEL,
@@ -88,7 +90,7 @@ def measure(workload, rounds, progress, modes):
         ]
         rng.shuffle(tasks)
         for group, query, relevant, mode in tasks:
-            rows, ms = run(query, mode)
+            rows, ms, routing = run(query, mode)
             skus = [row.sku for row in rows]
             trial = {
                 "round": cycle + 1,
@@ -99,6 +101,8 @@ def measure(workload, rounds, progress, modes):
                 "top10": skus,
                 **score(skus, relevant),
             }
+            if routing:
+                trial["ranking"] = routing
             grouped[mode, group].append(trial)
             grouped[mode, "all"].append(trial)
             trials.append(trial)

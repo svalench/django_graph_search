@@ -7,6 +7,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Add opt-in adaptive hybrid ranking, scoped exact SKU lookup and weight
+  diagnostics for Python, QuerySet and REST searches.
+- Compare adaptive and fixed ranking in the 10,000-product demo and report Hit@1.
+
 ## [0.3.8] — 2026-12-13
 
 - Add hybrid retrieval, field explanations, a chainable Django queryset and

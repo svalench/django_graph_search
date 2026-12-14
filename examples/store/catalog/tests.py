@@ -66,6 +66,16 @@ class CatalogTests(SimpleTestCase):
                     self.assertIn(trial["round"], range(1, 6))
                     seen.add((trial["round"], trial["query"], mode))
                     hits = trial["top10"]
+                    if mode == "adaptive":
+                        route = trial["ranking"]
+                        self.assertEqual(route["semantic_weight"] + route["keyword_weight"], 1)
+                        if group == "sku":
+                            self.assertEqual(route["reason"], "exact_sku")
+                            self.assertEqual(hits, [trial["query"]])
+                        else:
+                            self.assertNotEqual(route["reason"], "exact_sku")
+                    else:
+                        self.assertNotIn("ranking", trial)
                     self.assertLessEqual(len(hits), 10)
                     self.assertEqual(len(hits), len(set(hits)))
                     self.assertTrue(keys.issuperset(hits))
@@ -107,5 +117,27 @@ class StoreTests(TestCase):
             self.assertEqual(list(data), ["django", "semantic", "balanced"])
             self.assertEqual(data["balanced"]["ids"], ["VX12345"])
             self.assertEqual(retrieve.call_args.kwargs["semantic_weight"], 0.5)
+            data = self.client.get("/search/", {"q": "wireless", "mix": "70"}).json()
+            self.assertEqual(list(data), ["django", "semantic", "hybrid"])
+            self.assertEqual(retrieve.call_args.kwargs["mode"], "hybrid")
+            retrieve.return_value = [{"pk": self.item.pk, "ranking": {"reason": "exact_sku"}}]
+            data = self.client.get("/search/", {"q": self.item.sku}).json()
+            self.assertEqual(list(data), ["django", "semantic", "adaptive"])
+            self.assertEqual(retrieve.call_args.kwargs["mode"], "adaptive")
+            self.assertEqual(data["adaptive"]["ranking"]["reason"], "exact_sku")
         for query in ("", "word " * 21, "a" * 161):
             self.assertEqual(self.client.get("/search/", {"q": query}).status_code, 400)
+
+    def test_auto_detects_explicit_sku_field(self):
+        from unittest.mock import Mock
+        from django_graph_search.searcher import Searcher
+
+        store, embeddings = Mock(), Mock()
+        store.count_documents.return_value = 1
+        searcher = Searcher(vector_store=store, embedding_backend=embeddings)
+        result = searcher.search("артикул: vx12345", mode="adaptive")
+        self.assertEqual([hit["pk"] for hit in result], [self.item.pk])
+        self.assertEqual(result[0]["ranking"]["reason"], "exact_sku")
+        store.count_documents.assert_called_once()
+        embeddings.embed.assert_not_called()
+        store.search.assert_not_called()

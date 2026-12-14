@@ -25,7 +25,9 @@ python manage.py runserver 127.0.0.1:8765 --noreload --nothreading
 Open [the shop](http://127.0.0.1:8765/). The first index build downloads
 the model. The first live search loads it into memory. For examples try
 `VX45925`, `Plum noise cancelling Headphones`, `коврик для йоги` or
-`charge my mobile without a wall socket`. Try both weight settings on the SKU.
+`charge my mobile without a wall socket`. Compare **Adaptive**, **70 / 30** and **50 / 50** on the SKU.
+The hybrid column shows the selected semantic / keyword percentages or
+**Exact SKU** for a verified direct lookup.
 
 The default uses SQLite and an exact FAISS flat L2 index. The generated database
 and index live under ignored `.data/`. Only use a local index you created
@@ -107,13 +109,18 @@ is an experimental choice, not a measured distribution of store traffic.
 - **Hybrid** retrieves up to 40 candidates per channel. Weighted reciprocal rank
   fusion uses a constant of 60. The main comparison uses the library defaults
   of 0.7 semantic and 0.3 keyword. The separate 0.5/0.5 check used the same
-  workload after observing the default results. Validate tuning on held-out
-  traffic before choosing weights for another application.
+  workload. Validate tuning on held-out traffic before choosing weights for
+  another application.
+- **Adaptive hybrid** verifies a standalone SKU against visible indexed rows,
+  then returns only exact matches. Other queries use the same candidate windows
+  and fusion rule as hybrid. [The weight policy](../../README.md#adaptive-hybrid-search)
+  depends on token coverage among visible candidates. Neither the labels nor
+  the query group are available to the policy.
 
 At 70/30, a keyword-only rank-one item scores 0.3, while even a semantic-only
 rank-ten item scores about 0.61. Exact SKU matches can therefore disappear from
 the top ten. Equal weights help, but ties can still move a match away from first
-place. Prefer an explicit SKU lookup for deterministic code matching.
+place. Adaptive lookup avoids that tie for a unique exact code.
 
 Both engines use the same documents. FAISS uses exact L2 distance and a Python
 keyword scan. PostgreSQL uses approximate cosine search and full-text ranking
@@ -129,6 +136,7 @@ and ends after product retrieval. The public search API also formats hits before
 the demo resolves them to product objects. There is no query-result cache.
 Initialization, rendering, network transport and scoring are outside the timer.
 
+- Hit@1 is the fraction with a relevant first result.
 - Hit@10 is the fraction of searches with any relevant product in the first ten.
 - MRR@10 averages reciprocal ranks of the first relevant item, with zero for misses.
 - nDCG@10 discounts binary matches by log2(rank + 1) and divides by the ideal
@@ -138,7 +146,8 @@ Initialization, rendering, network transport and scoring are outside the timer.
 ## Reference run
 
 December 14, 2026 on macOS 27.0.1 arm64, Python 3.13.7, Django 6.1.1,
-django-graph-search 0.3.8, PyTorch 2.14.0, Sentence Transformers 6.1.0.
+django-graph-search source checkout after 0.3.8 (package metadata still 0.3.8),
+PyTorch 2.14.0, Sentence Transformers 6.1.0.
 The model is `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`
 at revision `e8f8c211226b894fcb81acc59f3b34ba3efd5f42` with 384 dimensions.
 SQLite 3.50.4 used FAISS 1.15.1. PostgreSQL 16.2 used pgvector 0.6.2.
@@ -149,5 +158,6 @@ only the seed command with `OMP_NUM_THREADS=4`.
 
 Each compressed JSON file contains the package versions, catalog fingerprint,
 summary metrics by query group and all trials with query text, product IDs,
-round, latency and individual scores. The test suite checks all 4,000 trials
+round, latency, adaptive routing decisions and individual scores. The test suite
+checks all 5,000 trials
 against the labels and recomputes every aggregate.
