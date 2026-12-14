@@ -186,3 +186,11 @@ def test_portable_keyword_retrieval(request, backend):
     store.add_documents(docs)
     assert [h.id for h in keyword_search(store, "px42", 2, None)] == [docs[1].id]
     assert not keyword_search(store, "px42", 2, {"model": "other"})
+
+
+@pytest.mark.parametrize("store", ["chroma_backend", "qdrant_backend"])
+def test_sku_index_membership(request, store):
+    backend = request.getfixturevalue(store)
+    backend.add_documents(_docs(2, "a.A") + _docs(1, "b.B"))
+    assert backend.count_documents({"model": "a.A", "pk": 1}) == 1
+    assert backend.count_documents({"model": "b.B", "pk": 1}) == 0

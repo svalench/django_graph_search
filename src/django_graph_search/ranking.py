@@ -3,15 +3,11 @@ from __future__ import annotations
 
 import heapq
 import math
-import re
 from collections import Counter
 
+from .adaptive import choose_weights, exact_skus, sku_candidate, tokens
 from .backends.base import SearchResult
 from .graph_resolver import SENSITIVE_FIELD_NAMES
-
-
-def _tokens(text):
-    return re.findall(r"\w+", text.casefold())
 
 
 def keyword_search(store, query, limit, filters):
@@ -19,7 +15,7 @@ def keyword_search(store, query, limit, filters):
         return store.keyword_search(query, limit, filters)
     if not hasattr(store, "iter_metadata"):
         raise ValueError("This backend does not support hybrid search.")
-    terms = set(_tokens(query))
+    terms = set(tokens(query))
     if not terms:
         return []
 
@@ -28,7 +24,7 @@ def keyword_search(store, query, limit, filters):
             if filters and any(meta.get(k) != v for k, v in filters.items()):
                 continue
             text = meta.get("text", "")
-            words = Counter(_tokens(text))
+            words = Counter(tokens(text))
             overlap = terms.intersection(words)
             if overlap:
                 coverage = len(overlap) / len(terms)
@@ -119,20 +115,51 @@ def _visible(searcher, retrieve, labels, size, exclude):
         window = min(10000, window * 2)
 
 
-def ranked_search(searcher, query, models, limit, *, mode="semantic", semantic_weight=0.7,
-                  keyword_weight=0.3, explain=False, exclude=None):
-    if mode not in {"semantic", "hybrid"}:
-        raise ValueError("mode must be semantic or hybrid.")
+def _format_hits(searcher, vector, objects, hits, ranks, *, explain, routing=None):
+    results = [searcher._format_result(hit, objects) for hit in hits]
+    if routing:
+        semantic, keyword, reason = routing
+        for result in results:
+            result["ranking"] = {
+                "semantic_weight": semantic, "keyword_weight": keyword, "reason": reason,
+            }
+    if explain:
+        explain_fields(searcher, vector, objects, hits, results, ranks=ranks)
+    return results
+
+
+def _validate_options(mode, limit, semantic_weight, keyword_weight):
+    if mode not in {"semantic", "hybrid", "adaptive"}:
+        raise ValueError("mode must be semantic, hybrid or adaptive.")
+    if mode == "adaptive" and (semantic_weight is not None or keyword_weight is not None):
+        raise ValueError("Use hybrid for manual weights.")
     if limit <= 0:
         raise ValueError("limit must be positive.")
+
+
+def ranked_search(searcher, query, models, limit, *, mode="semantic", semantic_weight=None,
+                  keyword_weight=None, explain=False, exclude=None):
+    _validate_options(mode, limit, semantic_weight, keyword_weight)
     labels = {c.model for c in searcher.config.models}
     if models is not None:
         labels.intersection_update(models)
     if not labels:
         return []
+    if mode == "adaptive" and (code := sku_candidate(query)):
+        exact, objects = exact_skus(searcher, labels, code, limit)
+        if exact:
+            vector = searcher.embedding_backend.embed(query, is_query=True) if explain else []
+            ranks = {hit.id: {"sku": i} for i, hit in enumerate(exact, 1)}
+            return _format_hits(
+                searcher, vector, objects, exact, ranks,
+                explain=explain, routing=(0.0, 1.0, "exact_sku"),
+            )
+
+    semantic_weight = 0.7 if semantic_weight is None else semantic_weight
+    keyword_weight = 0.3 if keyword_weight is None else keyword_weight
     filters = {"model": next(iter(labels))} if len(labels) == 1 else None
     store = searcher.vector_store
-    hybrid = mode == "hybrid"
+    hybrid = mode != "semantic"
     size = max(limit, min(limit * 4, 200)) if hybrid else limit
     vector = []
     semantic, keyword, objects = [], [], {}
@@ -143,6 +170,7 @@ def ranked_search(searcher, query, models, limit, *, mode="semantic", semantic_w
             searcher, lambda n: store.search(vector, limit=n, filters=filters),
             labels, size, exclude,
         )
+    routing = None
     if hybrid:
         if keyword_weight:
             keyword, matching = _visible(
@@ -150,12 +178,13 @@ def ranked_search(searcher, query, models, limit, *, mode="semantic", semantic_w
                 labels, size, exclude,
             )
             objects.update(matching)
+        if mode == "adaptive":
+            routing = choose_weights(set(tokens(query)), keyword, semantic)
+            semantic_weight, keyword_weight, _ = routing
         hits, ranks = fuse(semantic, keyword, semantic_weight, keyword_weight)
     else:
         hits = semantic
         ranks = {hit.id: {"semantic": i} for i, hit in enumerate(hits, 1)}
-    hits = hits[:limit]
-    results = [searcher._format_result(hit, objects) for hit in hits]
-    if explain:
-        explain_fields(searcher, vector, objects, hits, results, ranks=ranks)
-    return results
+    return _format_hits(
+        searcher, vector, objects, hits[:limit], ranks, explain=explain, routing=routing,
+    )

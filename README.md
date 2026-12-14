@@ -17,52 +17,70 @@ python -m pip install "django-graph-search[local,qdrant]"
 
 [Try the interactive store](https://svalench.github.io/django_graph_search/store.html) · [Run live Django search](examples/store/README.md) · [Raw rankings and timings](examples/store/reports/)
 
-**Django ORM was fastest. Hybrid search with equal weights found a relevant product
-in the top 10 for 91 of 100 queries on PostgreSQL and 93 on SQLite.** The default
-70/30 mix missed every exact SKU in this catalog. Try **SKU → 50 / 50** in the
-[recorded demo](https://svalench.github.io/django_graph_search/store.html) to see how
-the ranking changes. The live Django app also accepts free text.
+**Adaptive hybrid put the right SKU first for all 20 codes on both databases.**
+For the full set of 100 queries it matched 50/50 on Hit@10 and improved the
+first result. Django ORM had the lowest median latency. Try **SKU** in the
+[recorded demo](https://svalench.github.io/django_graph_search/store.html)
+and switch between Adaptive, 70/30 and 50/50. The [adaptive mode](#adaptive-hybrid-search)
+is available in the source checkout after 0.3.8.
 
-| Storage | Search | Hit@10 ↑ | MRR@10 ↑ | nDCG@10 ↑ | p50 ms ↓ | p95 ms ↓ |
-|---|---|---:|---:|---:|---:|---:|
-| PostgreSQL + pgvector | Django `icontains` | 60% | 0.600 | 0.600 | 5.696 | 7.708 |
-| | Semantic | 65% | 0.614 | 0.583 | 14.141 | 19.198 |
-| | Hybrid 70/30 | 66% | 0.646 | 0.631 | 15.458 | 22.644 |
-| | Hybrid 50/50¹ | **91%** | **0.831** | **0.837** | 15.636 | 18.599 |
-| SQLite + FAISS | Django `icontains` | 60% | 0.600 | 0.600 | 3.824 | 5.764 |
-| | Semantic | 73% | 0.660 | 0.637 | 13.563 | 19.604 |
-| | Hybrid 70/30 | 73% | 0.706 | 0.697 | 69.515 | 95.697 |
-| | Hybrid 50/50¹ | **93%** | **0.841** | **0.818** | 70.179 | 99.588 |
+| Storage | Search | Hit@1 ↑ | Hit@10 ↑ | MRR@10 ↑ | nDCG@10 ↑ | p50 ms ↓ | p95 ms ↓ |
+|---|---|---:|---:|---:|---:|---:|---:|
+| PostgreSQL + pgvector | Django `icontains` | 60% | 60% | 0.600 | 0.600 | 6.087 | 9.499 |
+|  | Semantic | 60% | 65% | 0.614 | 0.583 | 16.543 | 38.251 |
+|  | Hybrid 70/30 | 64% | 66% | 0.646 | 0.631 | 17.518 | 38.797 |
+|  | Hybrid 50/50 | 76% | 91% | 0.831 | 0.837 | 14.756 | 17.278 |
+|  | Adaptive hybrid | 89% | 91% | 0.896 | 0.885 | 17.042 | 32.455 |
+| SQLite + FAISS | Django `icontains` | 60% | 60% | 0.600 | 0.600 | 4.104 | 9.799 |
+|  | Semantic | 63% | 73% | 0.660 | 0.637 | 14.232 | 52.817 |
+|  | Hybrid 70/30 | 70% | 73% | 0.706 | 0.697 | 73.983 | 182.034 |
+|  | Hybrid 50/50 | 76% | 93% | 0.841 | 0.818 | 69.438 | 128.857 |
+|  | Adaptive hybrid | 91% | 93% | 0.916 | 0.911 | 72.626 | 208.553 |
 
-¹ We ran the equal-weight check separately after seeing the SKU misses, using
-the same queries. It is an exploratory result. The library defaults are unchanged.
+### What changed for product codes?
 
-### Which searches worked?
+| Storage | Search | SKU Hit@1 | SKU Hit@10 | SKU p50 ms |
+|---|---|---:|---:|---:|
+| PostgreSQL + pgvector | Django `icontains` | 100% | 100% | 5.619 |
+|  | Semantic | 0% | 0% | 16.296 |
+|  | Hybrid 70/30 | 0% | 0% | 17.991 |
+|  | Hybrid 50/50 | 50% | 100% | 14.723 |
+|  | Adaptive hybrid | 100% | 100% | 8.576 |
+| SQLite + FAISS | Django `icontains` | 100% | 100% | 3.814 |
+|  | Semantic | 0% | 0% | 13.739 |
+|  | Hybrid 70/30 | 0% | 0% | 66.843 |
+|  | Hybrid 50/50 | 30% | 100% | 64.014 |
+|  | Adaptive hybrid | 100% | 100% | 5.248 |
 
-Each column below covers 20 queries on PostgreSQL. Values count queries with
-at least one relevant product among the first ten results.
+A fixed 70/30 mix can bury a first-place keyword hit behind ten semantic
+results. Equal weights restore the match to the top ten but can leave it
+below an unrelated result. Adaptive mode checks the visible, indexed
+product code before running fusion. A verified SKU returns just the matching
+product in this catalog.
 
-| Method | SKU | Full name | Attributes | English use case | Russian query |
-|---|---:|---:|---:|---:|---:|
-| Django `icontains` | 20 | 20 | 20 | 0 | 0 |
-| Semantic | 0 | 15 | 19 | 16 | 15 |
-| Hybrid 70/30 | 0 | 15 | 20 | 16 | 15 |
-| Hybrid 50/50¹ | 20 | 20 | 20 | 16 | 15 |
+The other 80 queries test full names, attributes, English use cases and
+Russian queries. On PostgreSQL, adaptive search found a top-ten match for
+20/20 names, 20/20 attribute combinations, 16/20 use cases and 15/20 Russian
+queries. Both backends chose 40/60 for all names and attribute combinations.
+FAISS's keyword scan returned partial matches for 19 use cases, triggering
+80/20. PostgreSQL full-text search required all terms and fell back to
+semantic results for all 20 use cases.
 
-For exact codes, prefer a direct SKU lookup. For requests like *charge my mobile
-without a wall socket*, embeddings can find power banks without matching every
-word. On this dataset, PostgreSQL's indexed keyword retrieval made hybrid search
-much faster than scanning all 10,000 texts in the FAISS implementation.
+**Method.** Same synthetic catalog, embedding model and labels as the
+[previous run](https://github.com/svalench/django_graph_search/tree/8162d7a/examples/store/reports).
+Five shuffled rounds with one client and one PyTorch thread. Each row in the
+first table summarizes 500 warm searches, including embedding when needed
+and product retrieval. The SKU table covers 100 searches per method.
+Model loading, index construction, HTTP and rendering are excluded.
+The Django baseline matches every token with `icontains` on the same
+materialized text and prioritizes exact SKU and name matches.
+The 50/50 check ran separately. Latency varies with machine load, especially
+at p95. This workload informed the design, so validate the policy on
+independent traffic before deploying it.
 
-**Method.** Version 0.3.8, English synthetic catalog, 100 labeled queries, five
-shuffled rounds, one client, one CPU thread for PyTorch. Each row represents
-500 warm searches. Timings include query embedding when used and fetching
-product objects. Model loading, index construction, HTTP and rendering are
-excluded. The Django baseline matches every token with `icontains` on the same
-materialized text as the vector index and prioritizes exact SKU and name matches.
-Hit@10 measures whether the top ten contain a match. MRR rewards an earlier
-first match and nDCG rewards more relevant products near the top. This workload
-does not estimate production traffic or conversion rates.
+Hit@1 and Hit@10 measure whether a relevant product appears first or in the
+top ten. MRR rewards an earlier first match and nDCG rewards more relevant
+products near the top.
 [Reproduction guide, labels and limitations](examples/store/README.md#benchmark-method).
 
 ## Why Django Graph Search?
@@ -397,6 +415,51 @@ returned objects. These values range from -1 to 1 and do not sum to the score.
 Zero-weight fields and password fields are excluded. This costs an extra
 embedding batch, including when a hosted provider is used. Limit access and
 request size accordingly.
+
+### Adaptive hybrid search
+
+Available from this checkout after 0.3.8. Install with
+`python -m pip install -e ".[local,faiss]"` for the demo. Existing semantic
+and fixed-weight hybrid calls keep their defaults.
+
+```python
+# Include "sku" in the model's fields, e.g. ["name", "sku", "description"].
+hits = search("SKU: px-42", models=["shop.Product"], mode="adaptive")
+if hits:
+    print(hits[0]["ranking"])
+    # On a verified SKU match:
+    # {'semantic_weight': 0.0, 'keyword_weight': 1.0, 'reason': 'exact_sku'}
+```
+
+The same mode works with `.semantic_search(..., mode="adaptive")` and
+`?q=PX-42&mode=adaptive`. Use `mode="hybrid"` to supply manual weights.
+Every adaptive hit includes the decision in `ranking`, even without `explain`.
+
+| Decision | Semantic / keyword | Rule |
+|---|---:|---|
+| `exact_sku` | 0 / 100 | Return only verified code matches with score 1. Skip fusion and query embedding unless field explanations are requested. |
+| `all_terms` | 40 / 60 | A visible keyword candidate contains every distinct query token. |
+| `partial_terms` | 80 / 20 | Keyword candidates cover only part of the query. |
+| `no_keyword_hits` | 100 / 0 | Fall back to the semantic ranking. |
+| `no_semantic_hits` | 0 / 100 | Only keyword candidates are available. |
+
+A code must occupy the entire query, contain a digit and be 2–64 characters
+long. Letters, digits and internal `-`, `_`, `.` and `/` separators are supported.
+Optional prefixes include `SKU:`, `#`, `арт.` and `артикул`. Leading zeroes
+and separators are significant. A request like *case for PX42* or an unknown
+code goes through regular adaptive fusion. The rule uses the retrieved texts
+and never consults benchmark labels.
+
+Explicitly listing the direct text field `sku` enables lookup. Set
+`"sku_field": "product_code"` in the model config for another listed text
+field or `"sku_field": None` to disable lookup. Fields with nonpositive
+weight are ignored. `fields="__all__"` does not opt in. Matching uses the
+database's `iexact` behavior, subject to its Unicode and collation rules.
+The current queryset, tenant and access policy apply before checking index
+membership by model and primary key. Use a unique code per tenant where
+possible. Multiple matches follow model configuration order, then primary key.
+Use `explain=True` to include component ranks (`sku` on direct matches)
+and field similarities.
 
 ## Searching a QuerySet
 

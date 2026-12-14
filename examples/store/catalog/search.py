@@ -7,7 +7,7 @@ from django_graph_search import search
 
 from .models import Product
 
-MODES = ("django", "semantic", "hybrid")
+MODES = ("django", "semantic", "hybrid", "adaptive")
 LIMIT = 10
 
 
@@ -32,11 +32,15 @@ def ranked_search(query, mode):
     hits = search(query, models=["catalog.Product"], limit=LIMIT, **options)
     keys = [hit["pk"] for hit in hits]
     products = Product.objects.in_bulk(keys)
-    return [products[key] for key in keys]
+    routing = hits[0].get("ranking") if hits else None
+    return [products[key] for key in keys], routing
 
 
 def run(query, mode):
     started = perf_counter_ns()
-    rows = django_search(query) if mode == "django" else ranked_search(query, mode)
+    if mode == "django":
+        rows, routing = django_search(query), None
+    else:
+        rows, routing = ranked_search(query, mode)
     elapsed = (perf_counter_ns() - started) / 1e6
-    return rows, elapsed
+    return rows, elapsed, routing

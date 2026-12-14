@@ -260,9 +260,13 @@ def _request_conversation_memory(request: HttpRequest, cfg: GraphSearchConfig) -
 def _search_options(request):
     mode = request.GET.get("mode", "semantic")
     explain = request.GET.get("explain", "false").lower()
-    if mode not in {"hybrid", "semantic"} or explain not in {"1", "0", "true", "false"}:
+    if mode not in {"hybrid", "semantic", "adaptive"} or explain not in {"1", "0", "true", "false"}:
         return {}, JsonResponse({"error": "Invalid mode or explain."}, status=400)
     options = {"mode": mode, "explain": explain in {"true", "1"}}
+    if mode == "adaptive":
+        if "semantic_weight" in request.GET or "keyword_weight" in request.GET:
+            return {}, JsonResponse({"error": "Use hybrid for manual weights."}, status=400)
+        return options, None
     for key, default in (("semantic_weight", 0.7), ("keyword_weight", 0.3)):
         value, error = _parse_float_param(request.GET.get(key), key, default, 0.0, 1.0)
         if error is not None:

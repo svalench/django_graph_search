@@ -200,3 +200,130 @@ def test_restricted_search_never_exposes_unfiltered_candidates_to_graph(
     build()
     monkeypatch.setattr(Searcher, "_search_via_graph", lambda *a, **k: pytest.fail("raw hits"))
     assert not search("Pixel", tenant=protected[0].category)
+
+
+@pytest.mark.parametrize("query,expected", [
+    ("sku: ab-123_C.4/2", "ab-123_C.4/2"), (" #007001 ", "007001"),
+    ("Артикул № Я-45", "Я-45"), ("арт. PX42", "PX42"), ("SKU9", "SKU9"),
+    ("case for PX42", None), ("PX42 or PX43", None), ("cable", None),
+    ("", None), ("---1", None), ("12/../34", None), ("A" * 64 + "1", None),
+])
+def test_sku_candidate(query, expected):
+    from django_graph_search.adaptive import sku_candidate
+    assert sku_candidate(query) == expected
+
+
+@pytest.fixture
+def codes(catalog, settings):
+    settings.GRAPH_SEARCH["MODELS"][0]["sku_field"] = "description"
+    clear_graph_search_caches()
+    build()
+    return catalog
+
+
+def test_exact_sku_shortcut(codes, monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("A known SKU needs neither vector nor keyword retrieval.")
+
+    monkeypatch.setattr(Embeddings, "embed", unexpected)
+    monkeypatch.setattr(Store, "search", unexpected)
+    monkeypatch.setattr(Store, "iter_metadata", unexpected)
+    hits = search("  SKU: px42 ", mode="adaptive", limit=1)
+    assert len(hits) == 1
+    assert hits[0]["pk"] == codes[1].pk
+    assert hits[0]["score"] == 1.0
+    assert hits[0]["ranking"] == {
+        "reason": "exact_sku", "semantic_weight": 0.0, "keyword_weight": 1.0,
+    }
+    assert not search("PX42", mode="adaptive", models=["test_app.Category"])
+
+
+def test_live_sku_and_index_membership(codes):
+    first, second, _ = codes
+    Product.objects.filter(description="PX42").update(description="AB-007")
+    assert search("PX42", mode="adaptive")[0]["ranking"]["reason"] != "exact_sku"
+    hits = search("ab-007", mode="adaptive", explain=True)
+    assert hits[0]["pk"] == second.pk
+    assert "AB-007" in hits[0]["text"]
+    assert hits[0]["explanation"]["ranks"] == {"sku": 1}
+    assert "description" in hits[0]["explanation"]["field_cosine"]
+    Product.objects.create(name="New", description="123456", category=first.category)
+    result = search("123456", mode="adaptive")[0]
+    assert result["ranking"]["reason"] == "no_keyword_hits"
+    assert result["data"]["name"] != "New"
+
+
+def test_exact_sku_visibility(codes, settings):
+    first, second, other = codes
+    settings.GRAPH_SEARCH["MODELS"][0].update(
+        tenant_field="category_id", queryset_filter=f"{__name__}.allowed_products"
+    )
+    clear_graph_search_caches()
+    build()
+    user = SimpleNamespace(is_authenticated=True, pk=7)
+    params = {"user": user, "tenant": first.category, "mode": "adaptive"}
+    assert not search("PX42", mode="adaptive", user=user)
+    assert not search("PX42", mode="adaptive", tenant=first.category)
+    assert [h["pk"] for h in search("PX42", **params)] == [second.pk]
+    rows = SemanticQuerySet(model=Product).exclude(pk=second.pk)
+    assert list(rows.semantic_search("PX42", **params)) == [first]
+    Product.objects.filter(pk=second.pk).update(category=other)
+    hits = search("PX42", **params)
+    assert [hit["pk"] for hit in hits] == [first.pk]
+    assert hits[0]["ranking"]["reason"] == "no_keyword_hits"
+
+
+@pytest.mark.parametrize("query,reason,weights", [
+    ("Pixel", "all_terms", (0.4, 0.6)),
+    ("case for PX42", "partial_terms", (0.8, 0.2)),
+    ("not-in-index", "no_keyword_hits", (1.0, 0.0)),
+])
+def test_adaptive_fusion(codes, query, reason, weights):
+    adaptive = search(query, mode="adaptive", explain=True)
+    manual = search(query, mode="hybrid", semantic_weight=weights[0],
+                    keyword_weight=weights[1], explain=True)
+    for result in adaptive:
+        assert result.pop("ranking") == {
+            "reason": reason, "semantic_weight": weights[0], "keyword_weight": weights[1]
+        }
+    assert adaptive == manual
+
+
+def test_adaptive_without_vectors(codes, monkeypatch):
+    monkeypatch.setattr(Store, "search", lambda *args, **kwargs: [])
+    hit = search("Pixel", mode="adaptive")[0]
+    assert hit["pk"] == codes[1].pk
+    assert hit["ranking"]["reason"] == "no_semantic_hits"
+    assert hit["score"] == 1.0
+
+
+def test_adaptive_rest_and_manual_override(codes):
+    import json
+    params = {"q": "PX42", "mode": "adaptive", "explain": "1"}
+    response = SearchAPIView.as_view()(RequestFactory().get("/", params))
+    assert json.loads(response.content)["results"][0]["ranking"]["reason"] == "exact_sku"
+    for option in ("semantic_weight", "keyword_weight"):
+        with pytest.raises(ValueError, match="manual weights"):
+            search("PX42", mode="adaptive", **{option: 0.5})
+        req = RequestFactory().get("/", {**params, option: "0.5"})
+        assert SearchAPIView.as_view()(req).status_code == 400
+    assert "ranking" not in search("PX42", mode="hybrid")[0]
+
+
+@pytest.mark.parametrize("field", ["category__name", "password", "missing", "", 12])
+def test_invalid_sku_field(catalog, settings, field):
+    from django_graph_search.exceptions import ConfigurationError
+    from django_graph_search.settings import get_settings
+    settings.GRAPH_SEARCH["MODELS"][0]["sku_field"] = field
+    clear_graph_search_caches()
+    with pytest.raises(ConfigurationError, match="sku_field"):
+        get_settings()
+
+
+def test_zero_weight_field_is_not_a_sku(catalog, settings):
+    settings.GRAPH_SEARCH["MODELS"][0].update(
+        sku_field="description", weight_fields={"description": 0}
+    )
+    clear_graph_search_caches()
+    build()
+    assert search("PX42", mode="adaptive")[0]["ranking"]["reason"] == "no_keyword_hits"
